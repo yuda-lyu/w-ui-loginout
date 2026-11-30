@@ -1,14 +1,14 @@
 {
   "name": "w-ui-loginout",
-  "version": "1.0.78",
+  "version": "1.0.79",
   "main": "dist/w-ui-loginout.umd.js",
   "dependencies": {
-    "wsemi": "^1.9.87"
+    "wsemi": "^1.9.90"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.32",
-    "w-package-tools-e2e": "^1.0.64",
-    "w-playwright": "^1.0.7"
+    "w-package-tools": "^1.1.33",
+    "w-package-tools-e2e": "^1.0.67",
+    "w-playwright": "^1.0.8"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
