@@ -1,13 +1,13 @@
 {
   "name": "w-ui-loginout",
-  "version": "1.0.82",
+  "version": "1.0.83",
   "main": "dist/w-ui-loginout.umd.js",
   "dependencies": {
-    "wsemi": "^1.9.93"
+    "wsemi": "^1.9.94"
   },
   "devDependencies": {
     "w-package-tools": "^1.1.33",
-    "w-package-tools-e2e": "^1.0.70",
+    "w-package-tools-e2e": "^1.0.71",
     "w-playwright": "^1.0.8"
   },
   "scripts": {
