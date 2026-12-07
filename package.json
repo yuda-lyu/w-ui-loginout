@@ -1,14 +1,15 @@
 {
   "name": "w-ui-loginout",
-  "version": "1.0.87",
+  "version": "1.0.88",
+  "description": "瀏覽器端以權杖驗證登入、偵測權杖失效與登出之工具",
   "main": "dist/w-ui-loginout.umd.js",
   "dependencies": {
-    "wsemi": "^1.9.106"
+    "wsemi": "^1.9.107"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.36",
-    "w-package-tools-e2e": "^1.0.77",
-    "w-playwright": "^1.0.11"
+    "w-package-tools": "^1.1.37",
+    "w-package-tools-e2e": "^1.0.78",
+    "w-playwright": "^1.0.12"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
@@ -22,7 +23,15 @@
     "package",
     "tool",
     "loginout",
-    "browser"
+    "browser",
+    "login",
+    "logout",
+    "token",
+    "sso",
+    "登入",
+    "登出",
+    "權杖",
+    "令牌"
   ],
   "author": "yuda-lyu(semisphere)",
   "license": "MIT"
