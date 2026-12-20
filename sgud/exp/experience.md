@@ -41,9 +41,9 @@
 ## 五、下游與生態系(2026-10-14 調查)
 
 - 下游 w-web-api、w-web-perm、w-web-task 皆以 `import wui from 'w-ui-loginout/src/WUiLoginout.mjs'` 引用,只用 `wui(site,{timeWaitAnimation:2000,params:{}})` + `login`;loginSuccess 讀 `data.token`、`data.user`,loginError 只 console.log 後轉址;不用 detect/logout.
-- 下游能解析 axios 是因 `w-serv-hapi → w-converhp → axios ^1.20.0` 傳遞帶入並 hoist;w-web-task 另自行宣告 axios(Node 端用).
+- 下游能解析 axios 是因 `w-serv-hapi → w-conver-hapi → axios ^1.20.0` 傳遞帶入並 hoist;w-web-task 另自行宣告 axios(Node 端用).
 - 下游 api、perm 之 e2e 以 `page.route('**/api/getUserByToken**', () => {})` 使請求懸置來拍「連線中」——HTTP 實作不可加預設逾時.
-- 生態系先例:w-converhp client 把 axios 打包進 UMD;w-comor-hapi client 把 axios 列 external 並在 README 指示先載;w-web-api、w-web-perm 已改用 fetch(錯誤訊息不含網址,因網址帶 token).
+- 生態系先例:w-conver-hapi client 把 axios 打包進 UMD;w-comor-hapi client 把 axios 列 external 並在 README 指示先載;w-web-api、w-web-perm 已改用 fetch(錯誤訊息不含網址,因網址帶 token).
 
 ## 六、測試以副本指定 cwd 執行 toolg 腳本(2026-11-02,ul267)
 
