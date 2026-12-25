@@ -147,14 +147,29 @@ login之連線錯誤為字串(例'Error: Request failed with status code 500')�
 流程中之非預期例外為原拋出值(text為'登入時發生例外'、'登出時發生例外'、'驗證令牌時發生例外')；其餘為字串代碼、伺服器回傳之msg或回應物件</p>
 <p>回呼拋錯之處置:
 流程內回呼(login之afterGetUser、logout之procLogout、detect之procCheckToken)拋錯視為該流程失敗，錯誤包成{text,msg}後走錯誤通道；
-結束通知回呼(afterLogin、loginSuccess、loginError、afterLogout、logoutSuccess、logoutError、detect之procLogout)拋錯不吞，
-login與logout以原拋出值reject，detect之procLogout於計時器內呼叫故成為未處理之rejection；結束通知被呼叫前，本套件之狀態變更皆已完成</p></li></ul></dd>
+結束通知回呼(afterLogin、loginSuccess、loginError、afterLogout、logoutSuccess、logoutError、detect之procLogout、procError、procRecover)拋錯不吞，
+login與logout以原拋出值reject，detect之procLogout、procError、procRecover於計時器內呼叫故成為未處理之rejection；結束通知被呼叫前，本套件之狀態變更皆已完成</p>
+<p>設定物件(本函數與login、logout、detect之opt)須為一般物件，只讀其自有屬性，無效之值視為未給而取預設值；
+例外為本函數之urlForVerify、apiName、apiNameForVerify，三者決定令牌送往何處，給了而無效(含讀取時拋錯)即拋錯而不改用預設值，訊息例如'invalid opt.urlForVerify: must be a string'，本函數之opt給了而非一般物件者拋錯'invalid opt: must be a readable object'</p>
+<p>detect之選項(皆為選填):
+timePeriod為輪詢週期毫秒整數(1至2147483647，預設2000)；
+procCheckToken(res)判定檢查令牌之回應是否有效，回傳真值(或resolve為真值之Promise)代表有效，未給時任何2xx回應皆視為有效；
+procLogout(err)於偵測因失敗而停止時呼叫一次，err為{text,msg}；
+timeErrorTolerant為暫時無法檢查令牌時之容許毫秒整數(0以上，預設0代表不容許，重試後仍失敗即停止並呼叫procLogout)，見下；
+procError(err)於容許期間每次中斷呼叫一次，err為{text,msg}，時機為該次檢查(含重試)失敗時，請求一直沒有回應者則於已用時間達容許時間之一半時；procRecover()於其後第一次檢查成功時呼叫一次；未給timeErrorTolerant或為0時兩者皆不呼叫</p>
+<p>detect之容許中斷(timeErrorTolerant大於0):
+只容許無從得知令牌是否有效者，即沒有得到回應(網路錯誤、請求懸置)與狀態碼408、429、502、503、504；其餘狀態碼(含401、403、500)、localStorage內之令牌已清除、procCheckToken回傳否或拋錯，皆立即停止並呼叫procLogout；
+以經過時間計，自第一次無從得知之檢查送出時起累計，任一次檢查得到2xx即歸零，達容許時間仍未恢復即停止並以最後一次之錯誤呼叫procLogout；
+只計頁面實際在執行之時間，裝置睡眠、分頁凍結或對話框(例如alert)擋住頁面之停頓不計，恢復後接續累計；停頓由計時器久未觸發得知，頁面可見時為超過timePeriod加5秒，分頁在背景時瀏覽器會把計時器放慢至每分鐘一次，故為超過timePeriod加90秒，未超過者分不出來而照計；
+分頁在背景時照計之間隔可能含短暫睡眠，故已用時間達容許時間而該次觸發距前次已逾兩個週期者，每次中斷會多等一次觸發再判定，睡前之檢查已失敗或仍在途皆同；至多晚於容許時間約兩次觸發之間隔才通知，最後一次檢查沒有立即失敗者另加其等待時間，合計不超過三次；
+容許時間須大於檢查請求正常之回應時間之兩倍，否則回應較慢之請求會被當成中斷；建議30000至60000，可涵蓋伺服器重新啟動或網路切換，設得愈長則伺服器真正停止服務時使用者愈晚得知</p>
+<p>檢查令牌之回應為暫時無法判定者(例如伺服器回報該來源暫時被封鎖)不代表令牌失效，procCheckToken應回傳真值以略過該輪，見範例</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WUiLoginout.mjs.html">WUiLoginout.mjs</a>, <a href="WUiLoginout.mjs.html#line91">line 91</a>
+        <a href="WUiLoginout.mjs.html">WUiLoginout.mjs</a>, <a href="WUiLoginout.mjs.html#line165">line 165</a>
     </li></ul></dd>
     
 
@@ -201,7 +216,7 @@ login與logout以原拋出值reject，detect之procLogout於計時器內呼叫�
 
     <h5 class="h5-examples">Example</h5>
     
-    <pre class="prettyprint"><code>import wui from 'w-ui-loginout/src/WUiLoginout.mjs'function loginSuccess(data) {    console.log('login success', data.user)    // vo.$ui.updateConnState('已連線')    // vo.$ui.updateUserToken(data.token)    // vo.$ui.updateUserSelf(data.user)}function loginError(data) {    console.log('login error', data)    // vo.$ui.updateConnState(data.text)    // vo.$ui.updateUserToken('')    // vo.$ui.updateUserSelf(get(vo, `$store.state.userDef`))    // vo.ready = false    // vo.msg = data.msg}//loginconsole.log('login...')let ll = wui('wperm', {    params: {        // logIn: '{base}sso/?sid=i12-i34-i56-i78', //提供sso指定需返回之專案sid        // logOut: '{base}sso/api/logout?token={token}',        // checkToken: '{base}sso/api/checkToken?token={token}',        // goSSO: '{base}sso/?token={token}',        // goPerm: '{baseNoPort}perm/?token={token}',    },})ll.login({    afterGetUser: null,    afterLogin: null,    loginSuccess,    loginError,})// vo.ll = ll</code></pre>
+    <pre class="prettyprint"><code>import wui from 'w-ui-loginout/src/WUiLoginout.mjs'function loginSuccess(data) {    console.log('login success', data.user)    // vo.$ui.updateConnState('已連線')    // vo.$ui.updateUserToken(data.token)    // vo.$ui.updateUserSelf(data.user)}function loginError(data) {    console.log('login error', data)    // vo.$ui.updateConnState(data.text)    // vo.$ui.updateUserToken('')    // vo.$ui.updateUserSelf(get(vo, `$store.state.userDef`))    // vo.ready = false    // vo.msg = data.msg}//loginconsole.log('login...')let ll = wui('wperm', {    params: {        // logIn: '{base}sso/?sid=i12-i34-i56-i78', //提供sso指定需返回之專案sid        // logOut: '{base}sso/api/logoutByToken?token={token}',        // checkToken: '{base}sso/api/checkToken?token={token}',        // goSSO: '{base}sso/?token={token}',        // goPerm: '{baseNoPort}perm/?token={token}',    },})ll.login({    afterGetUser: null,    afterLogin: null,    loginSuccess,    loginError,})// vo.ll = ll//detect, 登入成功後定期檢查令牌, 須設定params.checkToken// ll.detect({//     timeErrorTolerant: 30000, //暫時無法檢查令牌時之容許毫秒數, 預設0代表不容許//     procCheckToken: (res) => {//         if (res.data.msg === 'ipBlocked') {//             return true //伺服器暫時無法判定, 不當成令牌失效, 略過該輪(判斷方式依伺服器之回應格式而定)//         }//         return res.data.state === 'success'//     },//     procError: (err) => {//         console.log('connection lost', err.text)//     },//     procRecover: () => {//         console.log('connection recovered')//     },//     procLogout: (err) => {//         console.log('detect stopped', err.text)//     },// })</code></pre>
 
 
 
@@ -367,7 +382,7 @@ login與logout以原拋出值reject，detect之procLogout於計時器內呼叫�
                 </td>
             
 
-            <td class="description last"><p>輸入儲存至全域window參數物件，可含網址模板例如logOut、checkToken，模板內可用{token}、{origin}、{originNoPort}、{base}、{baseNoPort}，預設{}</p></td>
+            <td class="description last"><p>輸入儲存至全域window參數物件，可含網址模板例如logOut、checkToken，模板內可用{token}、{origin}、{originNoPort}、{base}、{baseNoPort}，各佔位之全部出現處皆取代，{token}以encodeURIComponent編碼，預設{}</p></td>
         </tr>
 
     
@@ -447,7 +462,7 @@ login與logout以原拋出值reject，detect之procLogout於計時器內呼叫�
                 </td>
             
 
-            <td class="description last"><p>輸入等待連線動畫展示延遲時間整數，預設0</p></td>
+            <td class="description last"><p>輸入等待連線動畫展示延遲時間毫秒整數，0至2147483647，預設0</p></td>
         </tr>
 
     
@@ -527,7 +542,7 @@ login與logout以原拋出值reject，detect之procLogout於計時器內呼叫�
                 </td>
             
 
-            <td class="description last"><p>輸入預設api用子目錄字串，預設'api'</p></td>
+            <td class="description last"><p>輸入預設api用子目錄字串，須為非空字串，給了而無效時拋錯，預設'api'</p></td>
         </tr>
 
     
@@ -567,7 +582,7 @@ login與logout以原拋出值reject，detect之procLogout於計時器內呼叫�
                 </td>
             
 
-            <td class="description last"><p>輸入apiName子目錄下，須呼叫傳入token取得使用者物件之api名稱字串，預設'getUserByToken'</p></td>
+            <td class="description last"><p>輸入apiName子目錄下，須呼叫傳入token取得使用者物件之api名稱字串，須為非空字串，給了而無效時拋錯，預設'getUserByToken'</p></td>
         </tr>
 
     
@@ -607,7 +622,7 @@ login與logout以原拋出值reject，detect之procLogout於計時器內呼叫�
                 </td>
             
 
-            <td class="description last"><p>輸入指定api網址字串，呼叫傳入token取得使用者物件，若給有效字串則會取消使用apiNameForVerify之功能，預設''</p></td>
+            <td class="description last"><p>輸入指定api網址字串，呼叫傳入token取得使用者物件，若給非空字串則會取消使用apiNameForVerify之功能，給''代表不指定，給了而非字串時拋錯，預設''</p></td>
         </tr>
 
     
@@ -647,7 +662,7 @@ login與logout以原拋出值reject，detect之procLogout於計時器內呼叫�
                 </td>
             
 
-            <td class="description last"><p>輸入detect檢查令牌失敗時之重試次數整數，預設為3</p></td>
+            <td class="description last"><p>輸入detect檢查令牌失敗時之重試次數整數，0以上，預設為3</p></td>
         </tr>
 
     
@@ -722,7 +737,7 @@ login與logout以原拋出值reject，detect之procLogout於計時器內呼叫�
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 23 2026 23:52:49 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sat Dec 26 2026 00:41:05 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
