@@ -3,7 +3,7 @@ import { setupE2e, readEvents, waitEvent, evsOf } from './tools/e2eHelpers.mjs'
 
 
 //e2e-options: 由src之opt鍵與公開函式全列舉(反向覆蓋)補齊之案例
-//斷言對應規則帳本(CLAUDE_rulebook.md)測試清單之P2–P8
+//斷言對應規則帳本(sgud/rule/rulebook.md)測試清單之P2–P11
 describe('e2e-options', function() {
 
     let env = setupE2e({ name: 'e2e-options' })
@@ -131,6 +131,43 @@ describe('e2e-options', function() {
         assert.ok(idx('afterLogin') < idx('loginSuccess'))
         assert.ok(idx('logout.procLogout') < idx('logout.procLogout.done') && idx('logout.procLogout.done') < idx('afterLogout'), names.join(','))
         assert.ok(idx('afterLogout') < idx('logoutSuccess'))
+    })
+
+    it('P9 getUrl: 佔位重複出現時全部取代, 令牌編碼且取代樣式不展開', async function() {
+        let token = `a+b/c=&d#e%41$&$'{origin}`
+        let cfg = { login: false, wopt: { params: { x: `${tpl}#${tpl}` } }, calls: [{ fn: 'getUrl', args: ['x'] }] }
+        let { page } = await env.openApp({ preLS: token, cfg })
+        await waitEvent(page, 'call.getUrl')
+        let o = `http://127.0.0.1:${env.port}` //作業系統配發之實際埠
+        let r = `${encodeURIComponent(token)}|${o}|http://127.0.0.1|${o}/app/|http://127.0.0.1/app/`
+        assert.strictEqual(evsOf(await readEvents(page), 'call.getUrl')[0].arg, `${r}#${r}`)
+    })
+
+    it('P10 令牌含網址保留字元: 登入驗證(兩種端點)、檢查令牌與登出時, 伺服器皆收到原令牌', async function() {
+        let token = `a+b/c=&d#e%41$&`
+        let params = { logOut: '{origin}/sso/api/logout?token={token}', checkToken: '{origin}/sso/api/checkToken?token={token}' }
+        for (let urlForVerify of ['', `http://127.0.0.1:${env.port}/sso/api/getUserByToken`]) {
+            env.srv.clearLog()
+            let { page } = await env.openApp({ token, cfg: { wopt: { params, urlForVerify }, detect: { timePeriod: 200 } } })
+            await waitEvent(page, 'detect.procCheckToken')
+            await page.locator('#btnLogout').click()
+            await waitEvent(page, 'logout.return')
+            let reqs = env.srv.getLog().filter((v) => v.path.includes('/api/'))
+            let paths = [...new Set(reqs.map((v) => v.path))]
+            assert.deepStrictEqual(paths, [urlForVerify === '' ? '/app/api/getUserByToken' : '/sso/api/getUserByToken', '/sso/api/checkToken', '/sso/api/logout'])
+            assert.deepStrictEqual([...new Set(reqs.map((v) => v.query.token))], [token])
+        }
+    })
+
+    it('P11 urlForVerify、apiName、apiNameForVerify給了而無效: 建構時拋錯, 令牌不送往任何端點', async function() {
+        let descs = { urlForVerify: 'a string', apiName: 'a non-empty string', apiNameForVerify: 'a non-empty string' }
+        for (let key of Object.keys(descs)) {
+            env.srv.clearLog()
+            let { page } = await env.openApp({ token: 'good', cfg: { wopt: { [key]: ['http://sso.example/v'] } } })
+            await waitEvent(page, 'construct.throw')
+            assert.strictEqual(evsOf(await readEvents(page), 'construct.throw')[0].arg.message, `invalid opt.${key}: must be ${descs[key]}`)
+            assert.deepStrictEqual(env.srv.getLog().filter((v) => v.path.includes('/api/')), [])
+        }
     })
 
 })

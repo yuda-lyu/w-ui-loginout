@@ -4,7 +4,7 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 
 
-//unit-noFixedPorts: 測試監聽埠之守護不變式(規則帳本R16; 規格 C:/opensrcOper/dspec/e2e埠與多套件同跑.md E8)
+//unit-noFixedPorts: 測試監聽埠之守護不變式(規則帳本R16; 跨套件規格〈e2e埠與多套件同跑〉E8)
 //本套件之假伺服器與測試伺服器皆在測試行程內, 監聽埠一律由作業系統配發(listen(0)), 實際埠取自server.address().port, 網址與斷言由實際埠衍生;
 //故不需固定基準埠、保留埠、行程表驗證與換埠。本檔守護下列不變式(皆為原始碼靜態掃描, 不開任何socket, 與機器上哪些埠被占用、作業系統配發範圍、負載無關; 不斷言任何具體埠號):
 //  PN-001 所有.listen(之第一個引數皆為字面0(後接逗號或右括號)

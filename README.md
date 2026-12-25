@@ -13,7 +13,7 @@ A tool for login and logout in browser.
 
 ## 何時用 / 不適用
 - 適用:網頁載入時以權杖(網址 `?token=` 優先,其次 localStorage)向後端驗證並取得使用者物件(`login`)
-- 適用:登入後定期呼叫檢查網址,失敗時停止偵測並通知頁面(`detect`,須設定 `params.checkToken` 網址;回應內容是否有效由 `procCheckToken` 判定,未提供時任何 2xx 皆視為有效)
+- 適用:登入後定期呼叫檢查網址,失敗時停止偵測並通知頁面(`detect`,須設定 `params.checkToken` 網址;回應內容是否有效由 `procCheckToken` 判定,未提供時任何 2xx 皆視為有效;可設定容許伺服器短暫中斷之時間,見〈容許短暫中斷〉)
 - 適用:登出時呼叫後端登出網址、清除 localStorage 內之權杖並停止偵測(`logout`,須設定 `params.logOut` 網址)
 - 不適用:不提供帳號密碼輸入畫面,也不簽發權杖;登入頁與帳號服務請用 w-web-sso,以帳號密碼向 AD(LDAP)驗證請用 w-ldap(限 Windows 上之 Node.js 服務端)
 - 不適用:不判定使用者之功能權限,權限群組與標的之管理與查詢請用 w-web-perm
@@ -63,7 +63,7 @@ console.log('login...')
 let ll = wui('wperm', {
     params: {
         // logIn: '{base}sso/?sid=i12-i34-i56-i78', //提供sso指定需返回之專案sid
-        // logOut: '{base}sso/api/logout?token={token}',
+        // logOut: '{base}sso/api/logoutByToken?token={token}',
         // checkToken: '{base}sso/api/checkToken?token={token}',
         // goSSO: '{base}sso/?token={token}',
         // goPerm: '{baseNoPort}perm/?token={token}',
@@ -76,6 +76,26 @@ ll.login({
     loginError,
 })
 // vo.ll = ll
+
+//detect, 登入成功後定期檢查令牌, 須設定params.checkToken
+// ll.detect({
+//     timeErrorTolerant: 30000, //暫時無法檢查令牌時之容許毫秒數, 預設0代表不容許
+//     procCheckToken: (res) => {
+//         if (res.data.msg === 'ipBlocked') {
+//             return true //伺服器暫時無法判定, 不當成令牌失效, 略過該輪(判斷方式依伺服器之回應格式而定)
+//         }
+//         return res.data.state === 'success'
+//     },
+//     procError: (err) => {
+//         console.log('connection lost', err.text)
+//     },
+//     procRecover: () => {
+//         console.log('connection recovered')
+//     },
+//     procLogout: (err) => {
+//         console.log('detect stopped', err.text)
+//     },
+// })
 
 ```
 
@@ -91,7 +111,7 @@ The global name contains hyphens, so get it by `window['w-ui-loginout']`.
 let wui = window['w-ui-loginout']
 let ll = wui('wperm', {
     params: {
-        // logOut: '{base}sso/api/logout?token={token}',
+        // logOut: '{base}sso/api/logoutByToken?token={token}',
         // checkToken: '{base}sso/api/checkToken?token={token}',
     },
 })
@@ -116,7 +136,7 @@ ll.login({
 ```js
 import wui from 'w-ui-loginout/src/WUiLoginout.mjs'
 
-//第 1 引數為專案名稱(權杖存於 localStorage 之 `${site}:userToken`); params 之網址可用 {base}、{token} 等佔位
+//第 1 引數為專案名稱(權杖存於 localStorage 之 `${site}:userToken`); params 之網址可用 {base}、{token} 等佔位, {token} 會編碼後才併入網址
 let ll = wui('mysite', {
     params: {
         checkToken: '{base}api/checkToken?token={token}',
@@ -150,6 +170,63 @@ document.querySelector('#btnLogout').addEventListener('click', () => {
     })
 })
 ```
+
+### 容許短暫中斷
+
+伺服器重新啟動或使用者切換網路時,檢查權杖之請求會暫時失敗,而權杖本身仍然有效。`detect` 預設於重試後仍失敗即停止並呼叫 `procLogout`;要容許短暫中斷時給 `timeErrorTolerant`:
+
+```js
+ll.detect({
+    timeErrorTolerant: 30000,
+    procCheckToken: (res) => {
+        //伺服器回覆暫時無法判定(此例為回報該來源暫時被封鎖)不代表權杖失效, 回傳 true 略過該輪; 判斷方式依伺服器之回應格式而定
+        if (res.data.msg === 'ipBlocked') {
+            return true
+        }
+        return res.data.state === 'success'
+    },
+    procError: (err) => {
+        console.log('connection lost', err.text) //例如顯示「連線中斷,重試中」
+    },
+    procRecover: () => {
+        console.log('connection recovered') //例如收起上述提示
+    },
+    procLogout: (err) => {
+        console.log('detect stopped', err.text)
+    },
+})
+```
+
+`detect` 之選項皆為選填:
+
+| 選項 | 預設 | 說明 |
+| --- | --- | --- |
+| `timePeriod` | 2000 | 輪詢週期,毫秒整數,1 至 2147483647 |
+| `timeErrorTolerant` | 0 | 容許時間,毫秒整數,0 以上;0 代表不容許 |
+| `procCheckToken(res)` | 無 | 判定回應是否有效,回傳真值或 resolve 為真值之 Promise 代表有效;未給時任何 2xx 皆視為有效 |
+| `procLogout(err)` | 無 | 偵測因失敗而停止時呼叫一次 |
+| `procError(err)` | 無 | 容許期間,每次中斷呼叫一次:該次檢查(含重試)失敗時即呼叫,請求一直沒有回應者則於已用時間達容許時間之一半時呼叫;未設定容許時間時不呼叫 |
+| `procRecover()` | 無 | 中斷後第一次檢查成功時呼叫一次;未設定容許時間時不呼叫 |
+
+`err` 一律為 `{ text, msg }`。設定容許時間後:
+
+- **可容許者**:只有無從得知權杖是否有效之情形,即沒有得到回應(網路錯誤、請求懸置)與狀態碼 408、429、502、503、504。
+- **不容許者**:其餘狀態碼(含 401、403、500)、localStorage 內之權杖已清除(例如使用者在另一個分頁登出)、`procCheckToken` 回傳否或拋錯。這些情形立即停止並呼叫 `procLogout`。
+- **計算方式**:以經過時間計,不以次數計。自第一次無從得知之檢查送出時起累計,任一次檢查得到 2xx 即歸零;達容許時間仍未恢復,即停止並以最後一次之錯誤呼叫 `procLogout`。
+- **停頓不計**:只計頁面實際在執行之時間。裝置睡眠、分頁凍結或對話框(例如 `alert`)擋住頁面之停頓不計,恢復後接續累計。停頓由檢查之計時器久未觸發得知:頁面可見時,超過 `timePeriod` 加 5 秒即視為停頓;分頁在背景時,瀏覽器會把計時器放慢至每分鐘一次,故須超過 `timePeriod` 加 90 秒,未超過者分不出來而照計。
+- **分頁在背景時**:照計之間隔可能含短暫睡眠,故已用時間達容許時間而該次觸發距前次已逾兩個週期者,每次中斷會多等一次觸發再判定,睡前之檢查已失敗或仍在途皆同。至多晚於容許時間約兩次觸發之間隔才通知,最後一次檢查沒有立即失敗者另加其等待時間,合計不超過三次。
+- **建議值**:30000 至 60000(30 至 60 秒),可涵蓋一般之伺服器重新啟動與網路切換。容許時間須大於檢查請求正常之回應時間之兩倍,否則回應較慢之請求會被當成中斷;設得愈長,伺服器真正停止服務時使用者愈晚得知。
+
+## Breaking changes
+
+晚於 1.0.108 之版本:
+
+- **權杖併入網址時會編碼**:`params` 網址之 `{token}`,以及 `login` 呼叫驗證端點之 `?token=`,皆改以 `encodeURIComponent` 編碼。只含英數字與 `-`、`_`、`.`、`~` 之權杖,編碼前後相同,不受影響。含 `+`、`%`、`&`、`#` 等字元之權杖,以一般之查詢字串解析讀取之伺服器改為收到原權杖(原會收到變形之值);使用端若已自行先把權杖編碼,須移除該編碼,否則會編碼兩次。自行解析原始網址之伺服器須先解碼;把 `{token}` 用於非網址用途者(`getUrl` 之回傳值)會得到編碼後之字串。
+- **佔位之全部出現處皆取代**:`{token}`、`{origin}`、`{originNoPort}`、`{base}`、`{baseNoPort}` 原只取代第一處;值內含 `$&` 等樣式者改為原樣放入,不再變形。
+- **`timePeriod` 超過 2147483647 者改用預設 2000**;原會使瀏覽器以極短之間隔連續檢查。`timeWaitAnimation` 超過 2147483647 者改用預設 0。兩者之數字字串只收十進位寫法,十六進位等寫法(例如 `'0xbb8'`)不再接受:`timePeriod` 改用預設 2000,`timeWaitAnimation` 改用預設 0(原雖通過檢查,實際只等待 10 毫秒)。
+- **`retry` 只收 0 以上之有限整數**(含十進位數字字串),其他一律改用預設 3;`Infinity` 不再代表無限重試。
+- **`urlForVerify`、`apiName`、`apiNameForVerify` 給了而無效即拋錯**:三者決定權杖送往何處,原會改用預設值而把權杖送往使用端沒有指定之端點;改為呼叫 `wui` 時拋出例如 `invalid opt.urlForVerify: must be a string`。`apiName`、`apiNameForVerify` 須為非空字串;`urlForVerify` 須為字串,空字串代表不指定。`undefined` 與 `null` 為未給,仍用預設值。
+- **設定物件只認一般物件之自有屬性**:`login`、`logout`、`detect` 之設定以類別實例傳入,或其鍵來自繼承者,視為未給;`wui` 之設定給了而非一般物件者拋錯 `invalid opt: must be a readable object`。`params` 須為物件,否則視為未給。
 
 ## Testing (development only)
 

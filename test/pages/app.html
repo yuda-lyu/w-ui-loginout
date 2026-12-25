@@ -138,6 +138,11 @@
                 timePeriod: (cfg.detect && cfg.detect.timePeriod) || 200,
                 procCheckToken: mk('detect.procCheckToken'),
                 procLogout: mk('detect.procLogout'),
+                procError: mk('detect.procError'),
+                procRecover: mk('detect.procRecover'),
+            }
+            if (cfg.detect && cfg.detect.timeErrorTolerant !== undefined) {
+                detectOpt.timeErrorTolerant = cfg.detect.timeErrorTolerant
             }
 
             var stops = []

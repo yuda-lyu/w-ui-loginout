@@ -4,11 +4,12 @@
 
 ## 最近一次驗證
 
+- 2026-12-25(detect 之容許中斷、選項讀取、網址佔位與令牌編碼,R19–R21;晚於 1.0.108):全套 `npm test`(`quiet-run --lock`,2026-12-26)182 passing／0 failing／0 pending.全套之前之逐檔執行:`unit-detectTolerant` 62(另連跑 5 次,當時 61 案)、`unit-options` 12、`unit-docs` 7、`unit-imports` 3、`unit-build` 5、`unit-noFixedPorts` 7;瀏覽器(無頭):`e2e-detectTolerant` 12、`e2e-detect` 11,皆 0 failing／0 pending.到時判定改版前之同日執行(未以現行版重跑):`unit-pwOnly` 5、`unit-pwInstall` 8、`api-httpGet` 8、`e2e-options` 12、`e2e-login` 15、`e2e-logout` 11、`unit-wpwWiring` 4,皆 0 failing／0 pending.變異(逐項改回或弄壞 `src/WUiLoginout.mjs`):累計、到時與延後、懸置時之通知共 56 項於現行版皆轉紅,其餘各項於改版前皆轉紅.隨機序列:與兩個寫法不同於實作之參考模型比對 18,000 個,與 1.0.108 比對(未給容許時間者)6,003 個,皆逐事件相同.伺服器正常而頁面停頓之 144 格皆不登出;分頁隱藏時於睡前一輪已失敗或請求在途而睡眠、喚醒後網路於一個週期內接回者不登出(下一次觸發不足一個週期者亦同,T16m;例外見 R19〈已知限制〉);背景每分鐘觸發一次而伺服器一直離線之 5,670 案皆恰登出一次,請求立即失敗或一直懸置者最晚不超過容許時間加兩次觸發之間隔,失敗時間不一之 6,000 個序列最晚 2.67 次.真瀏覽器(實際尺度,對話框擋住頁面 35 秒):分頁隱藏而睡前一輪已失敗、關閉後 0.5 秒接回者呼叫 `procRecover` 而不登出(改版前同條件於關閉後 15 毫秒登出);可見者與請求在途者亦不登出.
 - 2026-11-25 tul632(首次取得 Playwright 受管瀏覽器集中、時限對齊安裝預算,R18;只改測試端):`npm test`(`quiet-run --lock`,一般情境)90 passing／0 failing／0 pending(改前 81;新增 `unit-pwInstall` PI0–PI7 共 8 案、`unit-wpwWiring` W4 1 案);`npm pack` 發布包解開(複製 `node_modules`、不建連結)再跑全套 90 passing;**模擬未安裝**:`PLAYWRIGHT_BROWSERS_PATH` 指向 `./tmp/` 下空夾跑平行全套 90 passing,持鎖 worker 真下載 3 項(headless shell、FFmpeg、Winldd 各 1 次,耗時約 16.5 秒),其餘 4 個 worker 真下載 0 項、取得耗時 16.9–22.7 秒(等候安裝鎖);**修前紅(按比例縮小時限)**:同一空夾條件平行跑 4 個 e2e 檔 `--timeout 20000`,修前 35 passing／1 failing(`e2e-logout` 之 `"before each" hook` 逾時 20000ms,同檔其餘 10 案未跑),修後 46 passing／0 failing 且等候者取得耗時 22.4／29.4／38.4 秒皆超過 20 秒而不失敗(本機網路快,實際 180 秒不重現,此對照只證機制);新測試對 HEAD 之工具(鏡像根)紅:PI0–PI6、PO4、W4 皆紅;單點變異 16 項全數擊殺;獨立複審(sonnet,唯讀)9 條(中 2、低 7)已處置;eslint 0;private-guard CLEAN;`src/`、`dist/`、`docs/`、`toolg/`、`package.json`、標準圖(本套件無)0 改動;未動使用者層級之 `%LOCALAPPDATA%/ms-playwright`.
 - 2026-11-13 pm-uil(瀏覽器啟動改經 w-playwright,R17):`npm test`(`quiet-run --lock`)81 passing／0 failing／0 pending(改前 73,新增 `unit-pwOnly` 5 案、`unit-wpwWiring` 3 案);啟動只用無頭(headless shell),會啟動瀏覽器的案例前後以 `badpw` 讀錯誤次數皆 0;R-PW-ONLY 盤點(`src`、`test`、`toolg`、`package.json`)0 命中;修前紅:靜態測試對 HEAD 副本 PO2、PO3、PO4 紅;變異:出口繞過 w-playwright 時 W1–W3 全紅、丟棄呼叫端選項時 W2 紅、加回 `playwright` 宣告／直接匯入／移除 `autoInstall` 時 PO2／PO1／PO4 紅(皆已還原);eslint 0 error;`dist/`、`docs/`、`src/`、`toolg/`、標準圖(本套件無)0 改動.
 - 2026-11-05 ul309b:`npm test`(`quiet-run --lock`)73 passing(改前 66,新增 `unit-noFixedPorts` 7 案);測試埠一律 `listen(0)` 由作業系統配發(取代 ul309 之保留埠加行程表驗證,見 R16);以真實占用者占住舊埠 8430–8435(`127.0.0.1`、`0.0.0.0`、`::` 各一輪)跑全套皆 73 passing、占用者 PID 皆在且仍回應、被打到 0 次、遮蔽探測 0 次;同機兩份同跑 2 次皆全綠;連跑 6 次(含 2 次 CPU 全飽和)0 失敗;守護變異 20/20 擊殺;eslint 0 error;產品碼、`toolg/`、`dist/`、`docs/`、標準圖(本套件無)0 改動.
 - 2026-11-02 ul267:`npm test`(`quiet-run --lock`)66 passing(改前 65,新增 unit-build B0);依 dspec〈自有套件之發布與建置腳本〉實跑 `cleanFolder` → jsdoc → `gDistRollup`,`dist/w-ui-loginout.umd.js` 與 `.map` 與改前逐 byte 相同,`docs/` 只有 jsdoc 產生時間不同.
-- 套件版本 `package.json` 為 1.0.49(本輪未動);`package-lock.json` 之 `version` 由 `npm i` 自 1.0.48 同步為 1.0.49.
+- 套件版本 `package.json` 為 1.0.108.
 
 ## 功能現況
 
@@ -18,7 +19,9 @@
 | 發 GET 請求單一出口 `src/httpGet.mjs`(原生 fetch,語意對齊原 axios 用法) | 已做 | R5 | `test/api-httpGet.test.mjs` |
 | login / logout / detect 之行為、錯誤物件 `{text, msg}`、回呼拋錯處置 | 已做 | R4、R6、R7、R10、R11 | `test/e2e-login.test.mjs`、`test/e2e-logout.test.mjs`、`test/e2e-detect.test.mjs` |
 | detect 生命週期(停止函數、取代、logout 時停止) | 已做 | R12 | `test/e2e-detect.test.mjs`、`test/e2e-logout.test.mjs` |
-| 公開函式與 opt 鍵(getUrl、keyGlobal、timeWaitAnimation、defToken、apiName、retry 等) | 已做 | — | `test/e2e-options.test.mjs` |
+| detect 容許短暫中斷(`timeErrorTolerant`、`procError`、`procRecover`):只容許無從得知令牌是否有效者,以累計之經過時間計,只計頁面實際在執行之時間(停頓只計一個週期),一直沒有回應者於已用時間過半時先呼叫 `procError` | 已做 | R19 | `test/unit-detectTolerant.test.mjs`、`test/e2e-detectTolerant.test.mjs` |
+| 公開函式與 opt 鍵(getUrl、keyGlobal、timeWaitAnimation、defToken、apiName、retry 等);選項一律經 `getOptReader` 讀取,無效取預設;決定令牌送往何處之 `urlForVerify`、`apiName`、`apiNameForVerify` 給了而無效即於建構時拋錯 | 已做 | R20 | `test/e2e-options.test.mjs`、`test/unit-options.test.mjs` |
+| 網址佔位以字面全部取代,令牌編碼後才併入網址 | 已做 | R21 | `test/unit-options.test.mjs`、`test/e2e-options.test.mjs`(P9、P10) |
 | README 與 JSDoc 與實作一致 | 已做 | R9 | `test/unit-docs.test.mjs` |
 | 測試埠一律由作業系統配發:所有監聽都是 `listen(0)`,實際埠取自 `server.address().port`,網址與斷言由實際埠衍生,每個會監聽的測試檔印 `[案名] [e2e-port] 實際埠 N(作業系統配發)`;`api-httpGet` 之「拒絕連線埠」為 `listen(0)` 取埠後關閉並以連線確認 `ECONNREFUSED`;無固定基準埠、無保留埠、無行程表驗證、不下殺 | 已做 | R16 | `test/unit-noFixedPorts.test.mjs`(PN-000–PN-006,原始碼靜態掃描);`test/e2e-*.test.mjs` 經 `setupE2e`、`test/api-httpGet.test.mjs` 自行取得實際埠 |
 | 測試之瀏覽器啟動一律經 w-playwright:單一出口 `test/tools/e2eLib.mjs` 之 `launchChromium(opt)` = `wpw.launchChromium({ ...opt, autoInstall: false })`(2026-11-25 起啟動不安裝,取得見下列 R18 列;devDependency `w-playwright` ^1.0.1,實裝版本見 `node_modules/w-playwright/package.json`);只啟動無頭(headless shell),不啟動真 Chrome／Edge／完整 Chromium;`src`、`toolg`、`package.json` 無直接 Playwright 匯入與宣告;README 有 Testing 節(安裝、`ensureChromium()`、離線、守門參數與原因) | 已做 | R17 | `test/unit-pwOnly.test.mjs`(PO0–PO4,靜態盤點)、`test/unit-wpwWiring.test.mjs`(W1–W3,`setBrowserTypeForTest` 接線與 `next()` 真路徑) |
@@ -28,6 +31,8 @@
 ## 已知缺口與待辦
 
 - R15 另案:讀完 `?token=` 不清網址;`params` 值非字串時 `getUrl` 拋 TypeError;caniuse-lite 更新;wsemi `isDev()` 之 `if (location)` 防護無效(主控記為 wsemi 另案).
+- 令牌含不成對之代理字元時 `getUrl` 拋 URIError;沒有令牌時 `getUrl` 之 `{token}` 為 `null` 字樣(兩者接受不改,見 R15).
+- 容許中斷(R19):分頁在背景時短於「週期加 90 秒」、可見時短於「週期加 5 秒」之停頓分不出來而照計(已用時間達容許時間時每次中斷另延後一次判定,延後用掉後於恢復之前再次短暫睡眠者沒有保護);容許時間不大於兩個輪詢週期者,請求在途時停頓而該間隔未超過兩個週期時,伺服器正常仍可能登出(建議值與預設週期不受影響);睡眠以假時鐘或對話框模擬,未以真實裝置睡眠實測;背景分頁節流以相隔 1 分鐘之觸發模擬,分頁隱藏以改寫 `visibilityState` 模擬,未以真實背景分頁實測.
 - 只測 Chromium;Firefox/Safari 未測.
 - 瀏覽器啟動(R17):①`node_modules/playwright` 仍由 `w-package-tools-e2e` 1.0.32 傳遞帶入,待其改版移除 `playwright` 後消失,屬該套件之遷移輪;②Linux 缺系統相依時不自動 `install-deps`(w-playwright 之 `installDeps` 預設關,原 `w-package-tools-e2e` 之 `launchChromium` 會自動裝),本套件測試在 Windows 執行故未受影響;③有頭與真 Chrome／Edge 本套件不用,故未驗.
 - 首次取得瀏覽器(R18):①等候安裝鎖者受 Playwright 自身鎖重試上限約束(約 8 分鐘,讀自其原始碼,未以慢網路實測),持鎖者下載超過此時間時等候者以離開碼 1 失敗(不等滿 15 分鐘預算);②`ensureChromium` 每次會在瀏覽器目錄內取鎖並寫 `.links`(讀自 Playwright 原始碼,未實測唯讀目錄),故離線複製之瀏覽器目錄須可寫;③真下載計數依賴 Playwright 之 `Downloading` 輸出,`npm_config_loglevel` 為 `silent`／`error`／`warn` 時恆為 0,須以目錄產物核對;④W4 讀 mocha 內部欄位(`_beforeAll`、`hook.fn`、`hook.timeout()`,mocha 12.0.3 皆存在),結構改變時測試轉紅(不會空過);⑤w-playwright 尚未匯出建議之安裝預算常數,匯出後改取該值(已回饋,見 `sgud/feedback/feedback.md`);⑥只驗 Windows,Linux 之 `installDeps` 未開.

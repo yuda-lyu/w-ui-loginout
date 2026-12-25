@@ -1,15 +1,29 @@
 import get from 'lodash-es/get.js'
 import isDev from 'wsemi/src/isDev.mjs'
+import isstr from 'wsemi/src/isstr.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
-import ispint from 'wsemi/src/ispint.mjs'
+import isobj from 'wsemi/src/isobj.mjs'
 import iseobj from 'wsemi/src/iseobj.mjs'
-import isp0int from 'wsemi/src/isp0int.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import ispm from 'wsemi/src/ispm.mjs'
-import cint from 'wsemi/src/cint.mjs'
 import delay from 'wsemi/src/delay.mjs'
+import replace from 'wsemi/src/replace.mjs'
+import getTimeHp from 'wsemi/src/getTimeHp.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import pmConvertResolve from 'wsemi/src/pmConvertResolve.mjs'
 import httpGet from './httpGet.mjs'
+
+
+//STATUS_UNKNOWN, 無從得知令牌是否有效之狀態碼: 伺服器或其前方之代理暫時無法處理, 回應與令牌無關
+let STATUS_UNKNOWN = [408, 429, 502, 503, 504]
+
+
+//SUSPEND_MARGIN, 判定頁面曾停頓(睡眠、分頁凍結、對話框擋住頁面)之餘裕(ms): 背景分頁之計時器會被節流至每分鐘一次, 相鄰兩次觸發至多相隔輪詢週期加1分鐘, 另留30秒
+let SUSPEND_MARGIN = 90 * 1000
+
+
+//SUSPEND_MARGIN_VISIBLE, 頁面可見時判定曾停頓之餘裕(ms): 可見之頁面計時器不被節流, 只需容納頁面繁忙所致之延後
+let SUSPEND_MARGIN_VISIBLE = 5 * 1000
 
 
 //toErr, 對外錯誤一律為{text,msg}: 已是此形狀者原樣回傳, 否則(流程中之非預期例外)包成{text,msg}, msg為原拋出值
@@ -20,6 +34,27 @@ function toErr(err, text) {
     return {
         text,
         msg: err,
+    }
+}
+
+
+//isUnknown, 檢查令牌之錯誤{text,msg}是否為無從得知令牌是否有效: 沒有得到回應(httpGet之網路錯誤不帶status), 或狀態碼屬STATUS_UNKNOWN
+function isUnknown(err) {
+    let status = get(err, 'msg.status')
+    return status === undefined || STATUS_UNKNOWN.includes(status)
+}
+
+
+//isPageVisible, 頁面目前是否可見, 無從得知者(沒有document)視為不可見
+function isPageVisible() {
+    return get(window, 'document.visibilityState') === 'visible'
+}
+
+
+//notify, 呼叫結束通知類之回呼(非函數者略過), 不等待其完成; 其拋錯不吞(成為未處理之rejection), 亦不影響呼叫端後續之流程
+function notify(fun, ...args) {
+    if (isfun(fun)) {
+        (async () => fun(...args))()
     }
 }
 
@@ -35,19 +70,38 @@ function toErr(err, text) {
  *
  * 回呼拋錯之處置:
  * 流程內回呼(login之afterGetUser、logout之procLogout、detect之procCheckToken)拋錯視為該流程失敗，錯誤包成{text,msg}後走錯誤通道；
- * 結束通知回呼(afterLogin、loginSuccess、loginError、afterLogout、logoutSuccess、logoutError、detect之procLogout)拋錯不吞，
- * login與logout以原拋出值reject，detect之procLogout於計時器內呼叫故成為未處理之rejection；結束通知被呼叫前，本套件之狀態變更皆已完成
+ * 結束通知回呼(afterLogin、loginSuccess、loginError、afterLogout、logoutSuccess、logoutError、detect之procLogout、procError、procRecover)拋錯不吞，
+ * login與logout以原拋出值reject，detect之procLogout、procError、procRecover於計時器內呼叫故成為未處理之rejection；結束通知被呼叫前，本套件之狀態變更皆已完成
+ *
+ * 設定物件(本函數與login、logout、detect之opt)須為一般物件，只讀其自有屬性，無效之值視為未給而取預設值；
+ * 例外為本函數之urlForVerify、apiName、apiNameForVerify，三者決定令牌送往何處，給了而無效(含讀取時拋錯)即拋錯而不改用預設值，訊息例如'invalid opt.urlForVerify: must be a string'，本函數之opt給了而非一般物件者拋錯'invalid opt: must be a readable object'
+ *
+ * detect之選項(皆為選填):
+ * timePeriod為輪詢週期毫秒整數(1至2147483647，預設2000)；
+ * procCheckToken(res)判定檢查令牌之回應是否有效，回傳真值(或resolve為真值之Promise)代表有效，未給時任何2xx回應皆視為有效；
+ * procLogout(err)於偵測因失敗而停止時呼叫一次，err為{text,msg}；
+ * timeErrorTolerant為暫時無法檢查令牌時之容許毫秒整數(0以上，預設0代表不容許，重試後仍失敗即停止並呼叫procLogout)，見下；
+ * procError(err)於容許期間每次中斷呼叫一次，err為{text,msg}，時機為該次檢查(含重試)失敗時，請求一直沒有回應者則於已用時間達容許時間之一半時；procRecover()於其後第一次檢查成功時呼叫一次；未給timeErrorTolerant或為0時兩者皆不呼叫
+ *
+ * detect之容許中斷(timeErrorTolerant大於0):
+ * 只容許無從得知令牌是否有效者，即沒有得到回應(網路錯誤、請求懸置)與狀態碼408、429、502、503、504；其餘狀態碼(含401、403、500)、localStorage內之令牌已清除、procCheckToken回傳否或拋錯，皆立即停止並呼叫procLogout；
+ * 以經過時間計，自第一次無從得知之檢查送出時起累計，任一次檢查得到2xx即歸零，達容許時間仍未恢復即停止並以最後一次之錯誤呼叫procLogout；
+ * 只計頁面實際在執行之時間，裝置睡眠、分頁凍結或對話框(例如alert)擋住頁面之停頓不計，恢復後接續累計；停頓由計時器久未觸發得知，頁面可見時為超過timePeriod加5秒，分頁在背景時瀏覽器會把計時器放慢至每分鐘一次，故為超過timePeriod加90秒，未超過者分不出來而照計；
+ * 分頁在背景時照計之間隔可能含短暫睡眠，故已用時間達容許時間而該次觸發距前次已逾兩個週期者，每次中斷會多等一次觸發再判定，睡前之檢查已失敗或仍在途皆同；至多晚於容許時間約兩次觸發之間隔才通知，最後一次檢查沒有立即失敗者另加其等待時間，合計不超過三次；
+ * 容許時間須大於檢查請求正常之回應時間之兩倍，否則回應較慢之請求會被當成中斷；建議30000至60000，可涵蓋伺服器重新啟動或網路切換，設得愈長則伺服器真正停止服務時使用者愈晚得知
+ *
+ * 檢查令牌之回應為暫時無法判定者(例如伺服器回報該來源暫時被封鎖)不代表令牌失效，procCheckToken應回傳真值以略過該輪，見範例
  *
  * @param {String} site 輸入專案名稱字串
  * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Object} [opt.params={}] 輸入儲存至全域window參數物件，可含網址模板例如logOut、checkToken，模板內可用{token}、{origin}、{originNoPort}、{base}、{baseNoPort}，預設{}
+ * @param {Object} [opt.params={}] 輸入儲存至全域window參數物件，可含網址模板例如logOut、checkToken，模板內可用{token}、{origin}、{originNoPort}、{base}、{baseNoPort}，各佔位之全部出現處皆取代，{token}以encodeURIComponent編碼，預設{}
  * @param {String} [opt.keyGlobal='___params___'] 輸入取得全域window參數用鍵字串，預設'___params___'
- * @param {Integer} [opt.timeWaitAnimation=0] 輸入等待連線動畫展示延遲時間整數，預設0
+ * @param {Integer} [opt.timeWaitAnimation=0] 輸入等待連線動畫展示延遲時間毫秒整數，0至2147483647，預設0
  * @param {String} [opt.defToken='sys'] 輸入預設token字串，預設'sys'
- * @param {String} [opt.apiName='api'] 輸入預設api用子目錄字串，預設'api'
- * @param {String} [opt.apiNameForVerify='getUserByToken'] 輸入apiName子目錄下，須呼叫傳入token取得使用者物件之api名稱字串，預設'getUserByToken'
- * @param {String} [opt.urlForVerify=''] 輸入指定api網址字串，呼叫傳入token取得使用者物件，若給有效字串則會取消使用apiNameForVerify之功能，預設''
- * @param {Integer} [opt.retry=3] 輸入detect檢查令牌失敗時之重試次數整數，預設為3
+ * @param {String} [opt.apiName='api'] 輸入預設api用子目錄字串，須為非空字串，給了而無效時拋錯，預設'api'
+ * @param {String} [opt.apiNameForVerify='getUserByToken'] 輸入apiName子目錄下，須呼叫傳入token取得使用者物件之api名稱字串，須為非空字串，給了而無效時拋錯，預設'getUserByToken'
+ * @param {String} [opt.urlForVerify=''] 輸入指定api網址字串，呼叫傳入token取得使用者物件，若給非空字串則會取消使用apiNameForVerify之功能，給''代表不指定，給了而非字串時拋錯，預設''
+ * @param {Integer} [opt.retry=3] 輸入detect檢查令牌失敗時之重試次數整數，0以上，預設為3
  * @returns {Object} 回傳輔助函數物件，可使用'parseUrl'、'getTokenFromUrl'、'getToken'、'getValue'、'getUrl'、'getApi'、'login'、'detect'、'logout'；detect啟動成功時回傳停止偵測函數，未設定params.checkToken時reject{text,msg}；同一實例重複呼叫detect會取代進行中之偵測，logout會停止進行中之偵測；logout之procLogout與detect之procCheckToken收到之回應為{data,status,statusText,headers}
  * @example
  * import wui from 'w-ui-loginout/src/WUiLoginout.mjs'
@@ -73,7 +127,7 @@ function toErr(err, text) {
  * let ll = wui('wperm', {
  *     params: {
  *         // logIn: '{base}sso/?sid=i12-i34-i56-i78', //提供sso指定需返回之專案sid
- *         // logOut: '{base}sso/api/logout?token={token}',
+ *         // logOut: '{base}sso/api/logoutByToken?token={token}',
  *         // checkToken: '{base}sso/api/checkToken?token={token}',
  *         // goSSO: '{base}sso/?token={token}',
  *         // goPerm: '{baseNoPort}perm/?token={token}',
@@ -87,6 +141,26 @@ function toErr(err, text) {
  * })
  * // vo.ll = ll
  *
+ * //detect, 登入成功後定期檢查令牌, 須設定params.checkToken
+ * // ll.detect({
+ * //     timeErrorTolerant: 30000, //暫時無法檢查令牌時之容許毫秒數, 預設0代表不容許
+ * //     procCheckToken: (res) => {
+ * //         if (res.data.msg === 'ipBlocked') {
+ * //             return true //伺服器暫時無法判定, 不當成令牌失效, 略過該輪(判斷方式依伺服器之回應格式而定)
+ * //         }
+ * //         return res.data.state === 'success'
+ * //     },
+ * //     procError: (err) => {
+ * //         console.log('connection lost', err.text)
+ * //     },
+ * //     procRecover: () => {
+ * //         console.log('connection recovered')
+ * //     },
+ * //     procLogout: (err) => {
+ * //         console.log('detect stopped', err.text)
+ * //     },
+ * // })
+ *
  */
 function WUiLoginout(site, opt = {}) {
 
@@ -95,51 +169,33 @@ function WUiLoginout(site, opt = {}) {
         throw new Error(`invalid site`)
     }
 
+    //rd
+    let rd = getOptReader('w-ui-loginout', opt)
+
     //params
-    let params = get(opt, 'params', {})
+    let params = rd('params', {}, isobj, 'an object')
     // console.log('params', params)
 
     //keyGlobal
-    let keyGlobal = get(opt, 'keyGlobal', '')
-    if (!isestr(keyGlobal)) {
-        keyGlobal = '___params___'
-    }
+    let keyGlobal = rd('keyGlobal', '___params___', isestr, 'a non-empty string')
 
     //timeWaitAnimation, 等待連線動畫展示延遲時間
-    let timeWaitAnimation = get(opt, 'timeWaitAnimation')
-    if (!ispint(timeWaitAnimation)) {
-        timeWaitAnimation = 0
-    }
+    let timeWaitAnimation = rd.int('timeWaitAnimation', 0, { use: 'timer', min: 0 }, 'an integer from 0 to 2147483647')
 
     //defToken
-    let defToken = get(opt, 'defToken', '')
-    if (!isestr(defToken)) {
-        defToken = 'sys'
-    }
+    let defToken = rd('defToken', 'sys', isestr, 'a non-empty string')
 
-    //apiName
-    let apiName = get(opt, 'apiName', '')
-    if (!isestr(apiName)) {
-        apiName = 'api'
-    }
+    //apiName, 與apiNameForVerify、urlForVerify決定令牌送往何處, 給了而無效即拋錯, 不改用預設而送往使用端沒有指定之處
+    let apiName = rd.strict('apiName', 'api', isestr, 'a non-empty string')
 
     //apiNameForVerify
-    let apiNameForVerify = get(opt, 'apiNameForVerify', '')
-    if (!isestr(apiNameForVerify)) {
-        apiNameForVerify = 'getUserByToken'
-    }
+    let apiNameForVerify = rd.strict('apiNameForVerify', 'getUserByToken', isestr, 'a non-empty string')
 
-    //urlForVerify
-    let urlForVerify = get(opt, 'urlForVerify', '')
-    if (!isestr(urlForVerify)) {
-        urlForVerify = ''
-    }
+    //urlForVerify, 空字串代表不指定
+    let urlForVerify = rd.strict('urlForVerify', '', isstr, 'a string')
 
     //retry
-    let retry = get(opt, 'retry')
-    if (!isp0int(retry)) {
-        retry = 3
-    }
+    let retry = rd.int('retry', 3, { min: 0 }, 'a non-negative integer')
 
     //urlOrigin
     let urlOrigin = window.location.origin
@@ -241,19 +297,22 @@ function WUiLoginout(site, opt = {}) {
     }
 
 
-    //getUrl
+    //getUrl, 各佔位之全部出現處皆以字面取代(值內之$&等不展開), token為外部輸入故編碼後才併入網址
     let getUrl = (key) => {
-        let token = getToken()
+        let token = encodeURIComponent(getToken())
         let origin = get(window, `${keyGlobal}.origin`, '')
         let originNoPort = get(window, `${keyGlobal}.originNoPort`, '')
         let base = get(window, `${keyGlobal}.base`, '')
         let baseNoPort = get(window, `${keyGlobal}.baseNoPort`, '')
         let url = getValue(key)
-        url = url.replace('{token}', token)
-        url = url.replace('{origin}', origin)
-        url = url.replace('{originNoPort}', originNoPort)
-        url = url.replace('{base}', base)
-        url = url.replace('{baseNoPort}', baseNoPort)
+        if (!isstr(url)) {
+            throw new TypeError('invalid url template: must be a string')
+        }
+        url = replace(url, '{token}', token)
+        url = replace(url, '{origin}', `${origin}`)
+        url = replace(url, '{originNoPort}', `${originNoPort}`)
+        url = replace(url, '{base}', `${base}`)
+        url = replace(url, '{baseNoPort}', `${baseNoPort}`)
         return url
     }
 
@@ -302,17 +361,20 @@ function WUiLoginout(site, opt = {}) {
     //login
     let login = async (opt = {}) => {
 
+        //rd
+        let rd = getOptReader('w-ui-loginout login', opt)
+
         //afterGetUser
-        let afterGetUser = get(opt, 'afterGetUser')
+        let afterGetUser = rd('afterGetUser', null, isfun, 'a function')
 
         //afterLogin
-        let afterLogin = get(opt, 'afterLogin')
+        let afterLogin = rd('afterLogin', null, isfun, 'a function')
 
         //loginError
-        let loginError = get(opt, 'loginError')
+        let loginError = rd('loginError', null, isfun, 'a function')
 
         //loginSuccess
-        let loginSuccess = get(opt, 'loginSuccess')
+        let loginSuccess = rd('loginSuccess', null, isfun, 'a function')
 
         //site
         let site = getValue('site')
@@ -366,13 +428,14 @@ function WUiLoginout(site, opt = {}) {
             }
             // console.log('token', token)
 
-            //callApi
+            //callApi, token為外部輸入故編碼後才併入網址
             let callApi = null
+            let query = `?token=${encodeURIComponent(token)}`
             if (isestr(urlForVerify)) {
-                callApi = getApiCore(`${urlForVerify}?token=${token}`)
+                callApi = getApiCore(`${urlForVerify}${query}`)
             }
             else {
-                callApi = getApi(`${apiNameForVerify}?token=${token}`)
+                callApi = getApi(`${apiNameForVerify}${query}`)
             }
             let data = await callApi
                 .catch((err) => {
@@ -483,18 +546,26 @@ function WUiLoginout(site, opt = {}) {
     //detect
     let detect = async (opt = {}) => {
 
+        //rd
+        let rd = getOptReader('w-ui-loginout detect', opt)
+
         //timePeriod, 輪循週期(ms)
-        let timePeriod = get(opt, 'timePeriod')
-        if (!ispint(timePeriod)) {
-            timePeriod = 2000
-        }
-        timePeriod = cint(timePeriod)
+        let timePeriod = rd.int('timePeriod', 2000, { use: 'timer', min: 1 }, 'an integer from 1 to 2147483647')
+
+        //timeErrorTolerant, 暫時無法檢查令牌時之容許時間(ms), 0代表不容許; 只用於比較經過時間, 不作為計時器之延遲
+        let timeErrorTolerant = rd.int('timeErrorTolerant', 0, { min: 0 }, 'a non-negative integer')
 
         //procCheckToken
-        let procCheckToken = get(opt, 'procCheckToken')
+        let procCheckToken = rd('procCheckToken', null, isfun, 'a function')
 
         //procLogout
-        let procLogout = get(opt, 'procLogout')
+        let procLogout = rd('procLogout', null, isfun, 'a function')
+
+        //procError
+        let procError = rd('procError', null, isfun, 'a function')
+
+        //procRecover
+        let procRecover = rd('procRecover', null, isfun, 'a function')
 
         //site
         let site = getValue('site')
@@ -534,6 +605,94 @@ function WUiLoginout(site, opt = {}) {
         }
         detecting = poller
 
+        //getTime, 單調時鐘(ms), 不受系統校時影響
+        let getTime = getTimeHp()
+
+        let locking = false //前一輪尚未結束
+        let waiting = false //該輪正在等檢查令牌之請求
+        let replied = false //該輪已得到明確之錯誤回覆(無從得知者以外)
+        let interrupted = false //已通知procError而尚未恢復
+        let errLast = null //最近一次請求失敗之錯誤, 得到2xx即清除
+        let tTick = getTime() //計時器最近一次觸發之時刻
+        let visTick = isPageVisible() //計時器最近一次觸發時頁面是否可見
+        let nTick = 0 //計時器已觸發之次數
+        let nTickDefer = null //本次中斷延後判定到時之觸發序號, 於該次觸發(含)之前不判定到時, null代表尚未延後過
+        let tDefer = 0 //記錄延後之時刻, 自此未滿一個週期者亦不判定到時(停頓後計時器先補觸發一次, 下一次仍落在原時間格點, 可能不足一個週期), 只於nTickDefer非null時使用
+        let timeUsed = null //本次中斷累計至計時器最近一次觸發之已用時間(ms), null代表目前可得知
+
+        //measure, 量測現在距計時器最近一次觸發之間隔gap、該間隔是否照計counted與本次中斷之已用時間used(ms); 間隔超過週期加餘裕者代表頁面曾停頓, 只計一個週期, 仍計一個週期使反覆停頓之頁面亦能到時
+        let measure = () => {
+            let t = getTime()
+            let visible = isPageVisible()
+            let gap = t - tTick
+            let margin = visTick && visible ? SUSPEND_MARGIN_VISIBLE : SUSPEND_MARGIN
+            let counted = gap <= timePeriod + margin
+            let used = timeUsed + (counted ? gap : timePeriod)
+            return { t, visible, gap, counted, used }
+        }
+
+        //defer, 記錄延後判定到時至觸發序號n(含): 已達容許時間而間隔大於兩個週期者(背景分頁, 或分不出來之短暫停頓), 在途請求可能已有回應而未及處理或網路尚未接回, 每次中斷至多一次
+        let defer = ({ t, gap, used }, n) => {
+            if (nTickDefer === null && used >= timeErrorTolerant && gap > timePeriod * 2) {
+                nTickDefer = n
+                tDefer = t
+            }
+        }
+
+        //isExpired, 判定是否已達容許時間且不在延後期間, 只讀不記
+        let isExpired = ({ t, used }) => {
+            return used >= timeErrorTolerant && (nTickDefer === null || (nTick > nTickDefer && t - tDefer >= timePeriod))
+        }
+
+        //getErrLast, 取最後一次之錯誤, 請求一直懸置而沒有錯誤者視為網路錯誤
+        let getErrLast = () => {
+            if (errLast !== null) {
+                return errLast
+            }
+            return {
+                text: '驗證令牌時遭遇錯誤',
+                msg: new Error('Network Error'),
+            }
+        }
+
+        //finish, 偵測失敗即停止, 再通知procLogout; 已停止者不再呼叫任何回呼
+        let finish = (err) => {
+            if (poller.stopped) {
+                return
+            }
+            poller.stop()
+            notify(procLogout, toErr(err, '驗證令牌時發生例外')) //流程中之非預期例外(含procCheckToken拋錯)包成{text,msg}
+        }
+
+        //interrupt, 通知中斷, 每次中斷只通知一次; 該輪已得明確之錯誤回覆者不屬中斷
+        let interrupt = (err) => {
+            if (interrupted || replied) {
+                return
+            }
+            interrupted = true
+            notify(procError, err)
+        }
+
+        //expire, 容許時間已到而未恢復, 以最後一次之錯誤結束
+        let expire = () => {
+            let err = getErrLast()
+            interrupt(err)
+            finish(err)
+        }
+
+        //checkLs, 檢查localStorage內之令牌是否存在, 回傳null代表存在, 已清除者回傳錯誤{text,msg}
+        let checkLs = () => {
+            let token = localStorage.getItem(keyToken(site)) //[localStorage:token]
+            // console.log('localStorage.getItem', token)
+            if (!isestr(token)) {
+                return {
+                    text: '令牌已清除',
+                    msg: 'invalid token',
+                }
+            }
+            return null
+        }
+
         //checkTokenCore
         let checkTokenCore = async() => {
             let errTemp = null
@@ -545,6 +704,10 @@ function WUiLoginout(site, opt = {}) {
                     errTemp = {
                         text: '驗證令牌時遭遇錯誤',
                         msg: err,
+                    }
+                    errLast = errTemp
+                    if (!isUnknown(errTemp)) {
+                        replied = true
                     }
                 })
 
@@ -582,37 +745,44 @@ function WUiLoginout(site, opt = {}) {
             }
         }
 
-        let locking = false
-        async function core() {
-            let errTemp = null
-
-            //check
-            if (locking) {
-                return
-            }
+        //core, 執行一輪檢查
+        let core = async() => {
             locking = true
+            replied = false
 
-            //輪循確認ls內token是否存在
-            let token = localStorage.getItem(keyToken(site)) //[localStorage:token]
-            // console.log('localStorage.getItem', token)
-
-            //check
-            if (!isestr(token)) {
-                errTemp = {
-                    text: '令牌已清除',
-                    msg: 'invalid token',
-                }
+            //checkLs, 輪循確認ls內token是否存在
+            let errTemp = checkLs()
+            if (errTemp !== null) {
                 return Promise.reject(errTemp)
             }
 
-            //checkToken
+            //checkToken, 請求送出後至得到回應前皆屬無從得知, 由本次觸發起累計, 前一輪已無從得知者接續累計
+            if (timeUsed === null) {
+                timeUsed = 0
+                nTickDefer = null
+            }
+            waiting = true
             let res = await checkToken()
                 .catch((err) => {
                     errTemp = err
                 })
+            waiting = false
 
             //check, 已停止者不再呼叫任何回呼
             if (poller.stopped) {
+                return
+            }
+
+            //check, 無從得知令牌是否有效且未達容許時間者, 留待下一週期再檢查
+            if (errTemp !== null && timeErrorTolerant > 0 && !replied) {
+                let m = measure()
+                defer(m, m.counted ? nTick + 1 : nTick) //失敗先於計時器處理者, 照計之間隔延後至跨過該間隔之觸發; 已判為停頓者已少計, 只略過當下
+                if (isExpired(m)) {
+                    expire()
+                    return
+                }
+                locking = false
+                interrupt(errTemp)
                 return
             }
 
@@ -620,6 +790,10 @@ function WUiLoginout(site, opt = {}) {
             if (errTemp !== null) {
                 return Promise.reject(errTemp)
             }
+
+            //得到2xx即不屬無從得知
+            timeUsed = null
+            errLast = null
 
             //procCheckToken
             if (isfun(procCheckToken)) {
@@ -644,27 +818,66 @@ function WUiLoginout(site, opt = {}) {
             }
 
             locking = false
+
+            //procRecover, 該輪全部通過才算恢復
+            if (interrupted) {
+                interrupted = false
+                notify(procRecover)
+            }
+
+        }
+
+        //tick, 每個週期執行一次: 前一輪已結束者執行新的一輪; 前一輪未結束者不重疊執行, 但容許中斷時仍檢查令牌已否清除與容許時間已否到達, 不等該請求結束
+        let tick = async() => {
+            let m = measure()
+            tTick = m.t
+            visTick = m.visible
+            nTick += 1
+            if (timeUsed !== null) {
+                timeUsed = m.used
+                if (m.counted || waiting) { //已判為停頓者已少計, 只有請求在途者才延後
+                    defer(m, nTick)
+                }
+            }
+
+            //core
+            if (!locking) {
+                return core()
+            }
+
+            //check
+            if (timeErrorTolerant === 0) {
+                return
+            }
+
+            //checkLs
+            let errTemp = checkLs()
+            if (errTemp !== null) {
+                return Promise.reject(errTemp)
+            }
+
+            //check, 已得到回應而在等procCheckToken者不屬無從得知
+            if (!waiting) {
+                return
+            }
+
+            //expire
+            if (isExpired(m)) {
+                expire()
+                return
+            }
+
+            //interrupt, 該輪之請求已有失敗而重試仍懸置, 或一直沒有回應而已用時間達容許時間之一半
+            if (errLast !== null || m.used * 2 >= timeErrorTolerant) {
+                interrupt(getErrLast())
+            }
+
         }
 
         //setInterval
         poller.timer = setInterval(() => {
-            core()
-                .catch((err) => {
-
-                    //check, 已停止者不再呼叫任何回呼
-                    if (poller.stopped) {
-                        return
-                    }
-
-                    //stop, 偵測失敗即停止, 再通知procLogout
-                    poller.stop()
-
-                    //procLogout, 結束通知, 其拋錯不吞(成為未處理之rejection)
-                    if (isfun(procLogout)) {
-                        procLogout(toErr(err, '驗證令牌時發生例外')) //流程中之非預期例外(含procCheckToken拋錯)包成{text,msg}
-                    }
-
-                })
+            tick()
+                .catch(finish)
         }, timePeriod)
 
         return poller.stop
@@ -674,17 +887,20 @@ function WUiLoginout(site, opt = {}) {
     //logout
     let logout = async (opt = {}) => {
 
+        //rd
+        let rd = getOptReader('w-ui-loginout logout', opt)
+
         //procLogout
-        let procLogout = get(opt, 'procLogout')
+        let procLogout = rd('procLogout', null, isfun, 'a function')
 
         //afterLogout
-        let afterLogout = get(opt, 'afterLogout')
+        let afterLogout = rd('afterLogout', null, isfun, 'a function')
 
         //logoutError
-        let logoutError = get(opt, 'logoutError')
+        let logoutError = rd('logoutError', null, isfun, 'a function')
 
         //logoutSuccess
-        let logoutSuccess = get(opt, 'logoutSuccess')
+        let logoutSuccess = rd('logoutSuccess', null, isfun, 'a function')
 
         //site
         let site = getValue('site')

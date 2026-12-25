@@ -17,7 +17,7 @@ let fpPageDef = path.resolve('./test/pages/app.html')
  *   /app/<apiName>/<apiNameForVerify>、/sso/api/getUserByToken  登入驗證(mode.verify)
  *   /sso/api/checkToken   檢查令牌(mode.checkToken)
  *   /sso/api/logout       登出(mode.logout)
- * 模式: ok、e500、e401、html、nouser、neterr(直接斷線)、hang(不回應)、slow(延遲後ok)
+ * 模式: ok、e500、e401、html、nouser、neterr(直接斷線)、hang(不回應)、slow(延遲後ok)、s加3位數狀態碼(如s503, 以該狀態碼回應)
  *
  * 監聽埠一律由作業系統配發(listen(0), 綁定位址維持不指定), 實際埠取自server.address().port並由回傳之port提供, 呼叫端之網址與斷言皆由其衍生
  *
@@ -64,6 +64,9 @@ async function startFakeServer(opt = {}) {
         }
         if (m === 'e401') {
             return sendJson(res, 401, { state: 'error', msg: 'unauthorized' })
+        }
+        if (/^s\d{3}$/.test(m)) {
+            return sendJson(res, Number(m.slice(1)), { state: 'error', msg: m })
         }
         if (m === 'html') {
             res.writeHead(200, { 'Content-Type': 'text/html' })

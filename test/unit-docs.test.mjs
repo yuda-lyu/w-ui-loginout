@@ -5,7 +5,7 @@ import { fdSrcAbs } from './tools/srcDir.mjs'
 
 
 //unit-docs: README與src之JSDoc須與實作一致
-//斷言對應規則帳本(CLAUDE_rulebook.md)之R9
+//斷言對應規則帳本(sgud/rule/rulebook.md)之R9
 describe('unit-docs', function() {
 
     //驗證修前為紅時, 以環境變數WUL_README指向修前之README副本(src目錄同WUL_FDSRC)
@@ -52,6 +52,56 @@ describe('unit-docs', function() {
         assert.ok(src.includes('logout會停止進行中之偵測'))
         assert.ok(src.includes('login、logout、detect之錯誤物件一律為{text,msg}'))
         assert.ok(src.includes('回呼拋錯之處置'))
+    })
+
+    it('DC5 README與JSDoc載明容許中斷: 選項與回呼、建議值、可容許之狀態碼、暫時無法判定之回覆由procCheckToken回傳真值', function() {
+        for (let c of [readme, src]) {
+            for (let k of ['timeErrorTolerant: 30000', 'procError: (err) =>', 'procRecover: () =>', '408、429、502、503、504', '401、403、500', '暫時無法判定']) {
+                assert.ok(c.includes(k), k)
+            }
+            assert.ok(/30000 ?至 ?60000/.test(c)) //建議值
+            assert.ok(/達容許時間之一半/.test(c)) //請求一直沒有回應者之procError時機
+            assert.ok(/檢查請求正常之回應時間之兩倍/.test(c))
+
+            //停頓之計算: 不計入, 接續累計, 兩種界線與分不出來者照計
+            for (let k of ['停頓不計', '接續累計', '加 ?5 ?秒', '加 ?90 ?秒', '分不出來而照計']) {
+                assert.ok(new RegExp(k).test(c), k)
+            }
+            assert.ok(!c.includes('重新起算'))
+
+            //到時多等一次: 睡前之檢查已失敗或仍在途皆同, 晚於容許時間之上限
+            for (let k of ['每次中斷會多等一次觸發再判定', '睡前之檢查已失敗或仍在途皆同', '約兩次觸發之間隔才通知', '合計不超過三次']) {
+                assert.ok(c.includes(k), k)
+            }
+
+            //範例於判定令牌之前先略過暫時無法判定之回覆
+            let i = c.indexOf(`if (res.data.msg === 'ipBlocked') {`)
+            assert.ok(i > 0)
+            assert.ok(/^.*\r?\n[^\n]*return true/.test(c.slice(i)))
+            assert.ok(c.indexOf(`return res.data.state === 'success'`, i) > i)
+        }
+    })
+
+    it('DC6 README之Breaking changes逐項列出', function() {
+        let i = readme.indexOf('## Breaking changes')
+        assert.ok(i > 0)
+        let sec = readme.slice(i, readme.indexOf('\n## ', i + 1))
+        for (let k of ['晚於 1.0.108', 'encodeURIComponent', '全部出現處皆取代', '`timePeriod` 超過 2147483647', '`retry` 只收 0 以上之有限整數', '只認一般物件之自有屬性', '十六進位', '編碼兩次', '`urlForVerify`、`apiName`、`apiNameForVerify` 給了而無效即拋錯']) {
+            assert.ok(sec.includes(k), k)
+        }
+        assert.ok(!sec.includes('不受影響;')) //含保留字元之權杖, 伺服器收到之值會改變
+
+        //timePeriod與timeWaitAnimation皆不再接受十六進位字串
+        let li = sec.split('\n').find((v) => v.includes('十六進位'))
+        assert.ok(li.includes('`timePeriod` 改用預設 2000') && li.includes('`timeWaitAnimation` 改用預設 0'), li)
+    })
+
+    it('DC7 範例內w-web-sso之登出網址為其實際路由api/logoutByToken', function() {
+        for (let c of [readme, src]) {
+            let urls = c.match(/sso\/api\/logout[A-Za-z]*/g)
+            assert.ok(urls !== null)
+            assert.deepStrictEqual([...new Set(urls)], ['sso/api/logoutByToken'])
+        }
     })
 
 })

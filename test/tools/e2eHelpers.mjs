@@ -86,9 +86,9 @@ function setupE2e({ name }) {
         return `http://${host}:${env.port}/app/${q}#${encodeURIComponent(JSON.stringify(cfg))}`
     }
 
-    //openApp, 開新頁面(可先於同源空白頁預置localStorage)後導航進fixture頁
+    //openApp, 開新頁面(可先於同源空白頁預置localStorage)後導航進fixture頁; beforeGoto供於任何導航前設定頁面(如安裝假時鐘)
     env.openApp = async (o = {}) => {
-        let { host = '127.0.0.1', preLS = null } = o
+        let { host = '127.0.0.1', preLS = null, beforeGoto = null } = o
         let context = await env.browser.newContext()
         let page = await context.newPage()
         let consoleMsgs = []
@@ -99,6 +99,9 @@ function setupE2e({ name }) {
         page.on('pageerror', (e) => {
             pageErrors.push(String(e))
         })
+        if (beforeGoto !== null) {
+            await beforeGoto(page)
+        }
         if (preLS !== null) {
             //前置(非act): 於同源空白頁預置localStorage
             await page.goto(`http://${host}:${env.port}/blank`)
