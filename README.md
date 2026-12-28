@@ -171,6 +171,12 @@ document.querySelector('#btnLogout').addEventListener('click', () => {
 })
 ```
 
+### 先後呼叫與多個專案
+
+- **後呼叫者為準**:`login` 完成前又呼叫 `login` 或 `logout`,或較早呼叫而尚未完成之 `logout` 於其間登出了同一權杖者,該次 `login` 不論成敗皆不生效,不改動權杖,並以 `{ text: '登入已被後續之登入或登出取代', msg: 'login superseded' }` 呼叫 `afterLogin` 與 `loginError`。以 `loginError` 轉址或顯示錯誤者,可由 `msg` 略過這種情形。先後只於同一頁面內判定,不含其他分頁。
+- **連續登出**:前一次登出之請求尚未完成而再次呼叫 `logout` 者,共用該請求,各次之回呼照常呼叫。
+- **多個專案**:同一頁面使用多個專案名稱(第 1 引數)時,須各給不同之 `keyGlobal`。各實例以自己建構時之設定為準。
+
 ### 容許短暫中斷
 
 伺服器重新啟動或使用者切換網路時,檢查權杖之請求會暫時失敗,而權杖本身仍然有效。`detect` 預設於重試後仍失敗即停止並呼叫 `procLogout`;要容許短暫中斷時給 `timeErrorTolerant`:
@@ -202,7 +208,7 @@ ll.detect({
 | 選項 | 預設 | 說明 |
 | --- | --- | --- |
 | `timePeriod` | 2000 | 輪詢週期,毫秒整數,1 至 2147483647 |
-| `timeErrorTolerant` | 0 | 容許時間,毫秒整數,0 以上;0 代表不容許 |
+| `timeErrorTolerant` | 0 | 容許時間,毫秒整數,0 至 9007199254740991;0 代表不容許 |
 | `procCheckToken(res)` | 無 | 判定回應是否有效,回傳真值或 resolve 為真值之 Promise 代表有效;未給時任何 2xx 皆視為有效 |
 | `procLogout(err)` | 無 | 偵測因失敗而停止時呼叫一次 |
 | `procError(err)` | 無 | 容許期間,每次中斷呼叫一次:該次檢查(含重試)失敗時即呼叫,請求一直沒有回應者則於已用時間達容許時間之一半時呼叫;未設定容許時間時不呼叫 |
@@ -211,7 +217,7 @@ ll.detect({
 `err` 一律為 `{ text, msg }`。設定容許時間後:
 
 - **可容許者**:只有無從得知權杖是否有效之情形,即沒有得到回應(網路錯誤、請求懸置)與狀態碼 408、429、502、503、504。
-- **不容許者**:其餘狀態碼(含 401、403、500)、localStorage 內之權杖已清除(例如使用者在另一個分頁登出)、`procCheckToken` 回傳否或拋錯。這些情形立即停止並呼叫 `procLogout`。
+- **不容許者**:其餘狀態碼(含 401、403、500)、localStorage 內之權杖已清除(例如使用者在另一個分頁登出)、`procCheckToken` 回傳否或拋錯。這些情形立即停止並呼叫 `procLogout`。同一輪之重試中曾得到這類狀態碼者,以該錯誤呼叫 `procLogout`。
 - **計算方式**:以經過時間計,不以次數計。自第一次無從得知之檢查送出時起累計,任一次檢查得到 2xx 即歸零;達容許時間仍未恢復,即停止並以最後一次之錯誤呼叫 `procLogout`。
 - **停頓不計**:只計頁面實際在執行之時間。裝置睡眠、分頁凍結或對話框(例如 `alert`)擋住頁面之停頓不計,恢復後接續累計。停頓由檢查之計時器久未觸發得知:頁面可見時,超過 `timePeriod` 加 5 秒即視為停頓;分頁在背景時,瀏覽器會把計時器放慢至每分鐘一次,故須超過 `timePeriod` 加 90 秒,未超過者分不出來而照計。
 - **分頁在背景時**:照計之間隔可能含短暫睡眠,故已用時間達容許時間而該次觸發距前次已逾兩個週期者,每次中斷會多等一次觸發再判定,睡前之檢查已失敗或仍在途皆同。至多晚於容許時間約兩次觸發之間隔才通知,最後一次檢查沒有立即失敗者另加其等待時間,合計不超過三次。
@@ -219,12 +225,28 @@ ll.detect({
 
 ## Breaking changes
 
+晚於 1.0.111 之版本:
+
+- **登入完成前又呼叫 `login`、`logout` 者,該次登入不生效**:原先後完成者皆會改動權杖,登出後才完成之登入會再次寫入權杖。改為先前之登入以 `{ text: '登入已被後續之登入或登出取代', msg: 'login superseded' }` 呼叫 `afterLogin` 與 `loginError`,不呼叫 `loginSuccess`。於 `loginError` 轉址而可能重複呼叫 `login` 之使用端,須先排除 `msg` 為 `login superseded` 者。
+- **驗證端點須回 `state` 為 `success`**:`login` 原只把 `state` 為 `error` 者視為失敗;改為只有 `state` 為 `success` 且 `msg` 為使用者物件者成功,沒有 `state` 或為其他值者一律為「登入時無法取得使用者資訊」。未回傳 `state` 之伺服器須補上。
+- **同一 `keyGlobal` 不可由不同專案共用**:原後建立者覆寫先建立者之設定;改為建構時拋錯 `invalid opt.keyGlobal: must be a key not used by another site`。同一頁面使用多個專案者,須各給不同之 `keyGlobal`。
+- **各實例以自己建構時之設定為準**:原每次皆讀 `window` 內之參數物件。就地改寫該物件之網址(例如 `window.___params___.logOut = …`)仍有效;把整個物件換掉、改寫其 `site`,或同一專案重複建立時,先建立之實例不再受影響,須改用新建立之實例。
+- **`getValue` 之鍵以字面比對**:原把 `.`、`[` 視為路徑;改為 `params` 之鍵含這些字元者可直接取得,而 `getValue('a.b')` 不再取巢狀之值,須改寫為 `getValue('a').b`。`keyGlobal` 亦可含這些字元。
+- **無法存取 localStorage 時改以結果回報**:寫入或清除權杖失敗(例如空間不足)時,`login`、`logout` 原以瀏覽器之例外 reject 且不呼叫結果回呼;改為 `state` 為 `false`,以 `{ text: '登入時發生例外', msg }`、`{ text: '登出時發生例外', msg }` 呼叫 `loginError`、`logoutError`。以 `catch` 處理者須改由回傳值或回呼判斷。
+- **連續登出共用請求**:前一次登出之請求尚未完成時,同一網址不再重複送出。
+- **網址為純空白者視為無效**:`urlForVerify` 於建構時拋錯 `invalid opt.urlForVerify: must be a non-blank string`;`checkToken`、`logOut` 視為未設定。原會對目前頁面發出請求。
+- **`urlForVerify`、`apiNameForVerify` 已含查詢字串者以 `&` 接上 `token`**:原一律接 `?token=`,伺服器讀不到權杖。
+- **`getApi` 之路徑須為非空字串**:否則以字串 `invalid path: must be a non-empty string` reject,不發出請求;原會請求 `/undefined` 等網址。
+- **`params` 須為一般物件**:類別實例視為未給,須先展開為一般物件(例如 `{ ...obj }`);帶自訂標籤之一般物件改為可用。
+- **`detect` 之錯誤**:設定容許時間而同一輪先得到 401 等明確之錯誤、其後之重試沒有回應者,`procLogout` 收到該明確之錯誤,原為最後一次之錯誤;已收到非 2xx 狀態碼而回應本文中斷者,以該狀態碼判定,原視為沒有回應。
+- **專案名稱無效時之訊息**改為 `invalid site: must be a non-empty string`,原為 `invalid site`。
+
 晚於 1.0.108 之版本:
 
 - **權杖併入網址時會編碼**:`params` 網址之 `{token}`,以及 `login` 呼叫驗證端點之 `?token=`,皆改以 `encodeURIComponent` 編碼。只含英數字與 `-`、`_`、`.`、`~` 之權杖,編碼前後相同,不受影響。含 `+`、`%`、`&`、`#` 等字元之權杖,以一般之查詢字串解析讀取之伺服器改為收到原權杖(原會收到變形之值);使用端若已自行先把權杖編碼,須移除該編碼,否則會編碼兩次。自行解析原始網址之伺服器須先解碼;把 `{token}` 用於非網址用途者(`getUrl` 之回傳值)會得到編碼後之字串。
 - **佔位之全部出現處皆取代**:`{token}`、`{origin}`、`{originNoPort}`、`{base}`、`{baseNoPort}` 原只取代第一處;值內含 `$&` 等樣式者改為原樣放入,不再變形。
 - **`timePeriod` 超過 2147483647 者改用預設 2000**;原會使瀏覽器以極短之間隔連續檢查。`timeWaitAnimation` 超過 2147483647 者改用預設 0。兩者之數字字串只收十進位寫法,十六進位等寫法(例如 `'0xbb8'`)不再接受:`timePeriod` 改用預設 2000,`timeWaitAnimation` 改用預設 0(原雖通過檢查,實際只等待 10 毫秒)。
-- **`retry` 只收 0 以上之有限整數**(含十進位數字字串),其他一律改用預設 3;`Infinity` 不再代表無限重試。
+- **`retry` 只收 0 以上之有限整數**(含十進位數字字串,上限 9007199254740991),其他一律改用預設 3;`Infinity` 不再代表無限重試。
 - **`urlForVerify`、`apiName`、`apiNameForVerify` 給了而無效即拋錯**:三者決定權杖送往何處,原會改用預設值而把權杖送往使用端沒有指定之端點;改為呼叫 `wui` 時拋出例如 `invalid opt.urlForVerify: must be a string`。`apiName`、`apiNameForVerify` 須為非空字串;`urlForVerify` 須為字串,空字串代表不指定。`undefined` 與 `null` 為未給,仍用預設值。
 - **設定物件只認一般物件之自有屬性**:`login`、`logout`、`detect` 之設定以類別實例傳入,或其鍵來自繼承者,視為未給;`wui` 之設定給了而非一般物件者拋錯 `invalid opt: must be a readable object`。`params` 須為物件,否則視為未給。
 

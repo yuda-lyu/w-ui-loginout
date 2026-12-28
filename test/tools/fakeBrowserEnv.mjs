@@ -16,14 +16,15 @@ let setImmediateReal = setImmediate
  * 於Node以替身提供src所需之瀏覽器環境(window、localStorage、fetch、setInterval、performance.now), 供單元測試以假時鐘驗證計時相關之行為
  *
  * 時間由advance與sleep推進, 不等待真實時間: performance.now為自有之虛擬時刻, setTimeout與setInterval為node:test之mock.timers;
- * fetch不連線, 每次請求依reply決定結果: 'ok'(200)、3位數之狀態碼數字、'neterr'(拒絕)、'hang'(懸置, 由回傳之請求記錄之settle決定結果)
+ * fetch不連線, 每次請求依reply決定結果: 'ok'(200)、3位數之狀態碼數字、'neterr'(拒絕)、'hang'(懸置, 由回傳之請求記錄之settle決定結果)、
+ * 物件{status,body,cut}(status預設200, body為字串或可序列化之值, cut為true代表已收到狀態碼而讀取本文時中斷); reply亦可為函數(req,次序)=>結果
  * 使用後須呼叫restore還原全域
  *
  * @param {Object} [opt={}] 輸入設定物件
  * @param {String} [opt.href='http://127.0.0.1/app/'] 輸入頁面網址字串
  * @param {Object} [opt.ls={}] 輸入localStorage之初始內容物件
  * @param {String} [opt.visibility=undefined] 輸入document.visibilityState之初始值字串，例如'visible'、'hidden'，未給代表document無此屬性(無從得知頁面是否可見)，可由setVisibility改變
- * @returns {Object} 回傳環境物件{ls,reqs,intervals,rejections,getNow,setReply,setVisibility,flush,advance,sleep,shift,activeCount,restore}
+ * @returns {Object} 回傳環境物件{ls,reqs,intervals,rejections,getNow,setReply,setVisibility,setLsHook,flush,advance,sleep,shift,activeCount,restore}；setLsHook(fun)設定localStorage存取前呼叫之函數fun(動作,鍵,值)，動作為'get'或'set'，其拋錯即為該次存取拋錯，給null取消
  */
 function fakeBrowserEnv(opt = {}) {
     let { href = 'http://127.0.0.1/app/', ls: lsInit = {}, visibility = undefined } = opt
@@ -40,12 +41,19 @@ function fakeBrowserEnv(opt = {}) {
         if (r === 'neterr') {
             return Promise.reject(new TypeError('Failed to fetch'))
         }
-        let status = r === 'ok' ? 200 : r
+        let o = typeof r === 'object' ? r : {}
+        let status = o.status || (typeof r === 'number' ? r : 200)
+        let body = 'body' in o ? o.body : { state: status === 200 ? 'success' : 'error', msg: `m${status}` }
         return Promise.resolve({
             status,
             statusText: `st${status}`,
             headers: new Headers(),
-            text: async () => JSON.stringify({ state: status === 200 ? 'success' : 'error', msg: `m${status}` }),
+            text: async () => {
+                if (o.cut) {
+                    throw new TypeError('terminated')
+                }
+                return typeof body === 'string' ? body : JSON.stringify(body)
+            },
         })
     }
 
@@ -78,9 +86,19 @@ function fakeBrowserEnv(opt = {}) {
         location: { href, origin: u.origin, pathname: u.pathname, search: u.search, port: u.port },
         performance: { now: () => now },
     })
+    define('location', globalThis.window.location) //wsemi之isDev讀全域location之href判定開發模式
+    let lsHook = null
     define('localStorage', {
-        getItem: (k) => ls.has(k) ? ls.get(k) : null,
+        getItem: (k) => {
+            if (lsHook !== null) {
+                lsHook('get', k)
+            }
+            return ls.has(k) ? ls.get(k) : null
+        },
         setItem: (k, v) => {
+            if (lsHook !== null) {
+                lsHook('set', k, v)
+            }
             ls.set(k, String(v))
         },
     })
@@ -171,6 +189,9 @@ function fakeBrowserEnv(opt = {}) {
         },
         setVisibility: (v) => {
             doc.visibilityState = v
+        },
+        setLsHook: (fun) => {
+            lsHook = fun
         },
         flush,
         advance,

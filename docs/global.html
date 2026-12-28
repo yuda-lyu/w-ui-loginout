@@ -145,20 +145,26 @@
 <p>login、logout、detect之錯誤物件一律為{text,msg}，text為說明文字，msg之型別依情況而異:
 login之連線錯誤為字串(例'Error: Request failed with status code 500')；logout、detect之連線錯誤為Error物件(非2xx時帶status與response)；
 流程中之非預期例外為原拋出值(text為'登入時發生例外'、'登出時發生例外'、'驗證令牌時發生例外')；其餘為字串代碼、伺服器回傳之msg或回應物件</p>
+<p>login之驗證結果只認state為success且msg為有內容之物件(即使用者物件)；state為error者以其msg為錯誤內容，其餘一律視為無法取得使用者資訊</p>
+<p>login與logout先後呼叫時以後呼叫者為準(只於同一頁面內判定，不含其他分頁):
+login完成前又呼叫login、logout，或較早呼叫而尚未完成之logout於其間登出了同一令牌者，該次login不論成敗皆不生效，不寫入亦不清除令牌，結果為{text:'登入已被後續之登入或登出取代',msg:'login superseded'}，照常呼叫afterLogin與loginError；
+logout完成時清除令牌，惟登出期間已另以其他令牌登入成功者不清除；前一次logout之請求尚未完成而再次呼叫者，同一網址不重複送出請求，各次之回呼照常呼叫；
+無法寫入localStorage時login視為失敗，無法清除時logout視為失敗</p>
+<p>各實例以自己建構時之設定為準；同一頁面使用多個專案(site)時須各給不同之keyGlobal，已為其他專案所用者拋錯'invalid opt.keyGlobal: must be a key not used by another site'</p>
 <p>回呼拋錯之處置:
 流程內回呼(login之afterGetUser、logout之procLogout、detect之procCheckToken)拋錯視為該流程失敗，錯誤包成{text,msg}後走錯誤通道；
 結束通知回呼(afterLogin、loginSuccess、loginError、afterLogout、logoutSuccess、logoutError、detect之procLogout、procError、procRecover)拋錯不吞，
 login與logout以原拋出值reject，detect之procLogout、procError、procRecover於計時器內呼叫故成為未處理之rejection；結束通知被呼叫前，本套件之狀態變更皆已完成</p>
 <p>設定物件(本函數與login、logout、detect之opt)須為一般物件，只讀其自有屬性，無效之值視為未給而取預設值；
-例外為本函數之urlForVerify、apiName、apiNameForVerify，三者決定令牌送往何處，給了而無效(含讀取時拋錯)即拋錯而不改用預設值，訊息例如'invalid opt.urlForVerify: must be a string'，本函數之opt給了而非一般物件者拋錯'invalid opt: must be a readable object'</p>
+例外為本函數之urlForVerify、apiName、apiNameForVerify，三者決定令牌送往何處，給了而無效(含讀取時拋錯，urlForVerify另含純空白)即拋錯而不改用預設值，訊息例如'invalid opt.urlForVerify: must be a string'，本函數之opt給了而非一般物件者拋錯'invalid opt: must be a readable object'</p>
 <p>detect之選項(皆為選填):
 timePeriod為輪詢週期毫秒整數(1至2147483647，預設2000)；
 procCheckToken(res)判定檢查令牌之回應是否有效，回傳真值(或resolve為真值之Promise)代表有效，未給時任何2xx回應皆視為有效；
 procLogout(err)於偵測因失敗而停止時呼叫一次，err為{text,msg}；
-timeErrorTolerant為暫時無法檢查令牌時之容許毫秒整數(0以上，預設0代表不容許，重試後仍失敗即停止並呼叫procLogout)，見下；
+timeErrorTolerant為暫時無法檢查令牌時之容許毫秒整數(0至9007199254740991，預設0代表不容許，重試後仍失敗即停止並呼叫procLogout)，見下；
 procError(err)於容許期間每次中斷呼叫一次，err為{text,msg}，時機為該次檢查(含重試)失敗時，請求一直沒有回應者則於已用時間達容許時間之一半時；procRecover()於其後第一次檢查成功時呼叫一次；未給timeErrorTolerant或為0時兩者皆不呼叫</p>
 <p>detect之容許中斷(timeErrorTolerant大於0):
-只容許無從得知令牌是否有效者，即沒有得到回應(網路錯誤、請求懸置)與狀態碼408、429、502、503、504；其餘狀態碼(含401、403、500)、localStorage內之令牌已清除、procCheckToken回傳否或拋錯，皆立即停止並呼叫procLogout；
+只容許無從得知令牌是否有效者，即沒有得到回應(網路錯誤、請求懸置)與狀態碼408、429、502、503、504；其餘狀態碼(含401、403、500)、localStorage內之令牌已清除、procCheckToken回傳否或拋錯，皆立即停止並呼叫procLogout；同一輪之重試中曾得到上列其餘狀態碼者，以該錯誤呼叫procLogout；
 以經過時間計，自第一次無從得知之檢查送出時起累計，任一次檢查得到2xx即歸零，達容許時間仍未恢復即停止並以最後一次之錯誤呼叫procLogout；
 只計頁面實際在執行之時間，裝置睡眠、分頁凍結或對話框(例如alert)擋住頁面之停頓不計，恢復後接續累計；停頓由計時器久未觸發得知，頁面可見時為超過timePeriod加5秒，分頁在背景時瀏覽器會把計時器放慢至每分鐘一次，故為超過timePeriod加90秒，未超過者分不出來而照計；
 分頁在背景時照計之間隔可能含短暫睡眠，故已用時間達容許時間而該次觸發距前次已逾兩個週期者，每次中斷會多等一次觸發再判定，睡前之檢查已失敗或仍在途皆同；至多晚於容許時間約兩次觸發之間隔才通知，最後一次檢查沒有立即失敗者另加其等待時間，合計不超過三次；
@@ -169,7 +175,7 @@ procError(err)於容許期間每次中斷呼叫一次，err為{text,msg}，時�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WUiLoginout.mjs.html">WUiLoginout.mjs</a>, <a href="WUiLoginout.mjs.html#line165">line 165</a>
+        <a href="WUiLoginout.mjs.html">WUiLoginout.mjs</a>, <a href="WUiLoginout.mjs.html#line206">line 206</a>
     </li></ul></dd>
     
 
@@ -279,7 +285,7 @@ procError(err)於容許期間每次中斷呼叫一次，err為{text,msg}，時�
                 </td>
             
 
-            <td class="description last"><p>輸入專案名稱字串</p></td>
+            <td class="description last"><p>輸入專案名稱字串，須為非空字串，否則拋錯'invalid site: must be a non-empty string'</p></td>
         </tr>
 
     
@@ -382,7 +388,7 @@ procError(err)於容許期間每次中斷呼叫一次，err為{text,msg}，時�
                 </td>
             
 
-            <td class="description last"><p>輸入儲存至全域window參數物件，可含網址模板例如logOut、checkToken，模板內可用{token}、{origin}、{originNoPort}、{base}、{baseNoPort}，各佔位之全部出現處皆取代，{token}以encodeURIComponent編碼，預設{}</p></td>
+            <td class="description last"><p>輸入儲存至全域window參數物件，須為一般物件，否則視為未給，可含網址模板例如logOut、checkToken，兩者為空字串或純空白者視為未設定，模板內可用{token}、{origin}、{originNoPort}、{base}、{baseNoPort}，各佔位之全部出現處皆取代，{token}以encodeURIComponent編碼，預設{}</p></td>
         </tr>
 
     
@@ -422,7 +428,7 @@ procError(err)於容許期間每次中斷呼叫一次，err為{text,msg}，時�
                 </td>
             
 
-            <td class="description last"><p>輸入取得全域window參數用鍵字串，預設'<em><strong>params</strong></em>'</p></td>
+            <td class="description last"><p>輸入取得全域window參數用鍵字串，以字面使用，不同專案須各給不同之鍵，預設'<em><strong>params</strong></em>'</p></td>
         </tr>
 
     
@@ -622,7 +628,7 @@ procError(err)於容許期間每次中斷呼叫一次，err為{text,msg}，時�
                 </td>
             
 
-            <td class="description last"><p>輸入指定api網址字串，呼叫傳入token取得使用者物件，若給非空字串則會取消使用apiNameForVerify之功能，給''代表不指定，給了而非字串時拋錯，預設''</p></td>
+            <td class="description last"><p>輸入指定api網址字串，呼叫傳入token取得使用者物件，若給非空字串則會取消使用apiNameForVerify之功能，令牌以查詢參數token併入，網址可已含查詢字串，給''代表不指定，給了而非字串或為純空白時拋錯，預設''</p></td>
         </tr>
 
     
@@ -662,7 +668,7 @@ procError(err)於容許期間每次中斷呼叫一次，err為{text,msg}，時�
                 </td>
             
 
-            <td class="description last"><p>輸入detect檢查令牌失敗時之重試次數整數，0以上，預設為3</p></td>
+            <td class="description last"><p>輸入detect檢查令牌失敗時之重試次數整數，0至9007199254740991，預設為3</p></td>
         </tr>
 
     
@@ -695,7 +701,7 @@ procError(err)於容許期間每次中斷呼叫一次，err為{text,msg}，時�
 
         
 <div class="param-desc">
-    <p>回傳輔助函數物件，可使用'parseUrl'、'getTokenFromUrl'、'getToken'、'getValue'、'getUrl'、'getApi'、'login'、'detect'、'logout'；detect啟動成功時回傳停止偵測函數，未設定params.checkToken時reject{text,msg}；同一實例重複呼叫detect會取代進行中之偵測，logout會停止進行中之偵測；logout之procLogout與detect之procCheckToken收到之回應為{data,status,statusText,headers}</p>
+    <p>回傳輔助函數物件，可使用'parseUrl'、'getTokenFromUrl'、'getToken'、'getValue'、'getUrl'、'getApi'、'login'、'detect'、'logout'；getValue(key)之鍵以字面比對，不解析路徑；getApi(path)之path須為非空字串，否則以字串'invalid path: must be a non-empty string' reject；detect啟動成功時回傳停止偵測函數，未設定params.checkToken時reject{text,msg}；同一實例重複呼叫detect會取代進行中之偵測，logout會停止進行中之偵測；logout之procLogout與detect之procCheckToken收到之回應為{data,status,statusText,headers}</p>
 </div>
 
 
@@ -737,7 +743,7 @@ procError(err)於容許期間每次中斷呼叫一次，err為{text,msg}，時�
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 13:27:20 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 23:03:50 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

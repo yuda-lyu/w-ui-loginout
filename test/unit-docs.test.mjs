@@ -104,4 +104,27 @@ describe('unit-docs', function() {
         }
     })
 
+    it('DC8 retry與timeErrorTolerant載明有效範圍之上限9007199254740991', function() {
+        let row = readme.split('\n').find((v) => v.startsWith('| `timeErrorTolerant` |'))
+        assert.ok(row.includes('0 至 9007199254740991'), row)
+        let li = readme.split('\n').find((v) => v.startsWith('- **`retry` 只收'))
+        assert.ok(li.includes('9007199254740991'), li)
+        let pr = src.split('\n').find((v) => v.includes('@param {Integer} [opt.retry=3]'))
+        assert.ok(pr.includes('0至9007199254740991'), pr)
+        let pt = src.split('\n').find((v) => v.includes('timeErrorTolerant為暫時無法檢查令牌時之容許毫秒整數'))
+        assert.ok(pt.includes('0至9007199254740991'), pt)
+    })
+
+    it('DC9 README之Breaking changes列出晚於1.0.111之變更, JSDoc載明登入被取代時之固定訊息與多實例之限制', function() {
+        let i = readme.indexOf('晚於 1.0.111 之版本')
+        assert.ok(i > readme.indexOf('## Breaking changes'))
+        let sec = readme.slice(i, readme.indexOf('晚於 1.0.108 之版本'))
+        for (let k of ['login superseded', '`state` 為 `success`', '`keyGlobal`', 'localStorage', '純空白', '`getValue`', '`getApi`', '`params` 須為一般物件', 'invalid site: must be a non-empty string', '共用']) {
+            assert.ok(sec.includes(k), k)
+        }
+        for (let k of ['login superseded', '登入已被後續之登入或登出取代', 'invalid opt.keyGlobal: must be a key not used by another site', '只認state為success']) {
+            assert.ok(src.includes(k) && src.indexOf(k) > 0, k)
+        }
+    })
+
 })

@@ -1,4 +1,5 @@
 import assert from 'assert/strict'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import { fakeBrowserEnv, loadSrc } from './tools/fakeBrowserEnv.mjs'
 
 
@@ -269,6 +270,214 @@ describe('unit-options', function() {
             assert.equal(ll.getUrl('x'), `?token=${token}`)
             env.restore()
             env = null
+        }
+    })
+
+    it('O10 keyGlobal與params之鍵可含「.」「[」等字元: 登入、偵測、登出與取值皆照常, 只存取本專案之localStorage鍵', async function() {
+        for (let keyGlobal of ['a.b', 'x[0]', 'app.v1.params']) {
+            open()
+            env.setReply({ body: { state: 'success', msg: { id: 'u1' } } })
+            let ll = wui('app', { keyGlobal, params: { ...params, 'k.1': '<{token}>', 'k[0]': 'v' } })
+            assert.equal(window[keyGlobal].site, 'app', keyGlobal)
+            assert.equal(ll.getValue('site'), 'app', keyGlobal)
+            assert.equal(ll.getValue('k.1'), '<{token}>', keyGlobal)
+            assert.equal(ll.getValue('k[0]'), 'v', keyGlobal)
+            assert.equal(ll.getUrl('k.1'), '<tk>', keyGlobal)
+            let p = ll.login()
+            await env.advance(500)
+            assert.equal((await p).state, true, keyGlobal)
+            let stop = await ll.detect({ timePeriod: 500 })
+            await env.advance(500)
+            stop()
+            assert.equal((await ll.logout()).state, true, keyGlobal)
+            assert.deepEqual(env.reqs.map((r) => r.url), [
+                'http://127.0.0.1/app/api/getUserByToken?token=tk',
+                'http://127.0.0.1/checkToken?token=tk',
+                'http://127.0.0.1/logout?token=tk',
+            ], keyGlobal)
+            assert.deepEqual([...env.ls.entries()], [['app:userToken', '']], keyGlobal)
+            env.restore()
+            env = null
+        }
+    })
+
+    it('O10b getValue: 鍵以字面比對, 未設定者回傳空字串', function() {
+        open()
+        let ll = wui('app', { params: { a: { b: 1 }, n: 0, z: null } })
+        assert.deepEqual(ll.getValue('a'), { b: 1 })
+        assert.equal(ll.getValue('a.b'), '')
+        assert.equal(ll.getValue('n'), 0)
+        assert.equal(ll.getValue('z'), null)
+        assert.equal(ll.getValue('none'), '')
+        assert.equal(ll.getValue(), '')
+    })
+
+    it('O11 驗證端點之網址已含查詢字串者: 令牌接於其後, 既有參數不變', async function() {
+        for (let [opt, url] of [
+            [{ urlForVerify: 'http://sso.example/v' }, 'http://sso.example/v?token='],
+            [{ urlForVerify: 'http://sso.example/v?app=x' }, 'http://sso.example/v?app=x&token='],
+            [{ urlForVerify: '/v?app=x&b=1' }, '/v?app=x&b=1&token='],
+            [{ apiNameForVerify: 'v2?app=x' }, 'http://127.0.0.1/app/api/v2?app=x&token='],
+        ]) {
+            open(TOKEN)
+            let p = wui('app', opt).login()
+            await env.advance(500)
+            await p
+            assert.deepEqual(env.reqs.map((r) => r.url), [`${url}${encodeURIComponent(TOKEN)}`])
+            let q = new URL(env.reqs[0].url, 'http://127.0.0.1').searchParams
+            assert.equal(q.get('token'), TOKEN)
+            assert.equal(q.get('app'), url.includes('app=x') ? 'x' : null)
+            env.restore()
+            env = null
+        }
+    })
+
+    it('O12 網址為純空白者視為無效, 不送出請求: urlForVerify於建構時拋錯, checkToken與logOut視為未設定', async function() {
+        for (let v of [' ', '   ', '\t\n', '　']) {
+            open()
+            assert.throws(() => wui('app', { params, urlForVerify: v }), { name: 'Error', message: 'invalid opt.urlForVerify: must be a non-blank string' })
+            assert.equal(window.___params___, undefined)
+            let ll = wui('app', { params: { checkToken: v, logOut: v } })
+            await assert.rejects(ll.detect({ timePeriod: 500 }), { text: '無法取得驗證令牌用設定資訊', msg: 'invalid urlCheckToken' })
+            assert.equal(env.activeCount(), 0)
+            assert.deepEqual(await ll.logout(), { state: false, data: { text: '無法取得登出用設定資訊', msg: 'invalid urlLogOut' } })
+            assert.equal(env.reqs.length, 0)
+            env.restore()
+            env = null
+        }
+    })
+
+    it('O13 defToken: 開發模式且沒有令牌時送出, 無效值取預設sys', async function() {
+        for (let [v, token] of [['dev1', 'dev1'], ['sys', 'sys'], [undefined, 'sys'], [null, 'sys'], [123, 'sys'], [0, 'sys'], [true, 'sys'], ['', 'sys'], [{}, 'sys'], [[], 'sys'], [() => 'x', 'sys']]) {
+            open('', 'http://localhost/app/')
+            let p = wui('app', { defToken: v }).login()
+            await env.advance(500)
+            await p
+            assert.deepEqual(env.reqs.map((r) => r.url), [`http://localhost/app/api/getUserByToken?token=${token}`], String(v))
+            env.restore()
+            env = null
+        }
+    })
+
+    it('O13b timeWaitAnimation: 只收0至2147483647之十進位整數, 無效值取預設0', async function() {
+        for (let [v, n] of [[900, 0], ['900', 0], [0, 1], ['0xbb8', 1], [900.5, 1], [-1, 1], [2147483648, 1]]) {
+            open()
+            let p = wui('app', { timeWaitAnimation: v }).login()
+            await env.advance(500)
+            assert.equal(env.reqs.length, n, `v=${typeof v} ${String(v)}`)
+            await env.advance(1500)
+            assert.equal(env.reqs.length, 1)
+            await p
+            env.restore()
+            env = null
+        }
+    })
+
+    it('O14 params須為一般物件: 帶自訂標籤者亦可, 類別實例、陣列與偽裝標籤者視為未給', function() {
+        class Params {}
+        let bare = Object.assign(Object.create(null), { x: 'v' })
+        let tagged = { x: 'v', [Symbol.toStringTag]: 'Abc' }
+        let fake = Object.assign([], { x: 'v', [Symbol.toStringTag]: 'Object' })
+        for (let [v, want] of [[{ x: 'v' }, 'v'], [bare, 'v'], [tagged, 'v'], [fake, ''], [Object.assign(new Params(), { x: 'v' }), ''], [Object.assign([], { x: 'v' }), ''], [Object.assign(() => {}, { x: 'v' }), '']]) {
+            open()
+            assert.equal(wui('app', { params: v }).getValue('x'), want)
+            env.restore()
+            env = null
+        }
+    })
+
+    it('O15 getApi: path須為非空字串, 否則以字串reject而不送出請求', async function() {
+        open()
+        let ll = wui('app', { params })
+        for (let v of [undefined, null, '', 0, 123, true, {}, []]) {
+            let err = await ll.getApi(v).then(() => 'resolved', (e) => e)
+            assert.equal(err, 'invalid path: must be a non-empty string')
+        }
+        assert.equal(env.reqs.length, 0)
+        assert.deepEqual(await ll.getApi('a?b=1'), { state: 'success', msg: 'm200' })
+        assert.deepEqual(env.reqs.map((r) => r.url), ['http://127.0.0.1/app/api/a?b=1'])
+    })
+
+    it('O16 site須為非空字串, 否則於建構時拋錯, 不寫入全域', function() {
+        open()
+        for (let v of [undefined, null, '', 0, 123, true, {}, [], ['app']]) {
+            assert.throws(() => wui(v, { params }), { name: 'Error', message: 'invalid site: must be a non-empty string' })
+        }
+        assert.equal(window.___params___, undefined)
+    })
+
+    it('O17 選項之讀取次序: debug晚於全部其他選項, 每鍵只讀一次', async function() {
+        open('')
+        let ll = wui('app', { params })
+        let KEYS = {
+            wui: ['params', 'keyGlobal', 'timeWaitAnimation', 'defToken', 'apiName', 'apiNameForVerify', 'urlForVerify', 'retry'],
+            login: ['afterGetUser', 'afterLogin', 'loginError', 'loginSuccess'],
+            detect: ['timePeriod', 'timeErrorTolerant', 'procCheckToken', 'procLogout', 'procError', 'procRecover'],
+            logout: ['procLogout', 'afterLogout', 'logoutError', 'logoutSuccess'],
+        }
+        for (let [name, keys] of Object.entries(KEYS)) {
+            let reads = []
+            let opt = {}
+            for (let key of ['debug', ...keys]) {
+                Object.defineProperty(opt, key, {
+                    enumerable: true,
+                    get: () => {
+                        reads.push(key)
+                        return undefined
+                    },
+                })
+            }
+            if (name === 'wui') {
+                wui('app', opt)
+            }
+            else {
+                let p = ll[name](opt).catch(() => {})
+                await env.advance(500)
+                await p
+            }
+            assert.deepEqual(reads, [...keys, 'debug'], name)
+        }
+    })
+
+    it('O18 debug為true時: 無效而改用預設之選項各有一則提示, 標明所屬函數、鍵名與應有之種類', async function() {
+        open('')
+        let ll = wui('app', { params })
+        let FUN = 'a function'
+        let cases = {
+            wui: ['w-ui-loginout', {
+                params: 'a plain object',
+                keyGlobal: 'a non-empty string',
+                timeWaitAnimation: 'an integer from 0 to 2147483647',
+                defToken: 'a non-empty string',
+                retry: 'a non-negative integer',
+            }],
+            login: ['w-ui-loginout login', { afterGetUser: FUN, afterLogin: FUN, loginError: FUN, loginSuccess: FUN }],
+            detect: ['w-ui-loginout detect', {
+                timePeriod: 'an integer from 1 to 2147483647',
+                timeErrorTolerant: 'a non-negative integer',
+                procCheckToken: FUN,
+                procLogout: FUN,
+                procError: FUN,
+                procRecover: FUN,
+            }],
+            logout: ['w-ui-loginout logout', { procLogout: FUN, afterLogout: FUN, logoutError: FUN, logoutSuccess: FUN }],
+        }
+        for (let [name, [tag, descs]] of Object.entries(cases)) {
+            getOptReader.resetWarned() //同一鍵每個行程只提示一次, 重設後不受他案影響
+            let msgs = []
+            let opt = { debug: true, funLog: (msg) => msgs.push(msg) }
+            for (let key of Object.keys(descs)) {
+                opt[key] = true
+            }
+            if (name === 'wui') {
+                wui('app', opt)
+            }
+            else {
+                let p = ll[name](opt).catch(() => {})
+                await env.advance(500)
+                await p
+            }
+            assert.deepEqual(msgs.map((v) => v.split(', using ')[0]), Object.entries(descs).map(([key, desc]) => `[${tag}] invalid opt.${key}: must be ${desc}`), name)
         }
     })
 

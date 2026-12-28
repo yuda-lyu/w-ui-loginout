@@ -679,6 +679,61 @@ describe('unit-detectTolerant', function() {
         assert.deepEqual(r.names(), ['check', 'error'])
     })
 
+    it('T13d 同一輪先得明確之錯誤回覆而其後之重試無從得知: 以最近一次之明確錯誤通知', async function() {
+        for (let [replies, status] of [
+            [[401, 503, 503, 503], 401],
+            [[401, 'neterr', 'neterr', 'neterr'], 401],
+            [[503, 401, 'neterr', 503], 401],
+            [[401, 403, 503, 'neterr'], 403],
+            [[503, 503, 503, 401], 401],
+        ]) {
+            let i0 = env.reqs.length
+            env.setReply((req, n) => replies[n - i0 - 1])
+            let r = await start()
+            await env.advance(PERIOD)
+            let tag = replies.join()
+            assert.deepEqual(r.names(), ['logout'], tag)
+            assert.equal(r.evs[0].arg.text, '驗證令牌時遭遇錯誤', tag)
+            assert.equal(r.evs[0].arg.msg.status, status, tag)
+            await assertEnded(r)
+        }
+
+        //容許時間為最小值1者亦同
+        let i0 = env.reqs.length
+        env.setReply((req, n) => [401, 503, 503, 503][n - i0 - 1])
+        let r = await start({ timeErrorTolerant: 1 })
+        await env.advance(PERIOD)
+        assert.deepEqual(r.names(), ['logout'])
+        assert.equal(r.evs[0].arg.msg.status, 401)
+        await assertEnded(r)
+    })
+
+    it('T13e 未設定容許時間者: 以最後一次重試之錯誤通知', async function() {
+        let replies = [401, 403, 502, 503]
+        env.setReply((req, n) => replies[n - 1])
+        let r = await start({ timeErrorTolerant: 0 })
+        await env.advance(PERIOD)
+        assert.deepEqual(r.names(), ['logout'])
+        assert.equal(r.evs[0].arg.msg.status, 503)
+        await assertEnded(r)
+    })
+
+    it('T13f 已收到明確之錯誤狀態碼而回應本文中斷: 不屬無從得知, 該輪即停止並以該狀態碼通知', async function() {
+        env.setReply({ status: 401, cut: true })
+        let r = await start()
+        await env.advance(PERIOD)
+        assert.deepEqual(r.names(), ['logout'])
+        assert.equal(r.evs[0].arg.msg.status, 401)
+        await assertEnded(r)
+
+        //對照: 狀態碼為2xx而本文中斷者屬無從得知
+        env.setReply({ status: 200, cut: true })
+        r = await start()
+        await env.advance(PERIOD)
+        assert.deepEqual(r.names(), ['error'])
+        r.stop()
+    })
+
     it('T14 容許期間procCheckToken拋錯: 立即停止並通知', async function() {
         let r = await start({}, {
             check: () => {

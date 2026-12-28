@@ -2,7 +2,7 @@
 
 本檔為套件設計與開發階段之規則帳本,為要求程式碼須長成什麼樣,或由規格產出之測試(項目/說明/流程)有哪些,包含軸、單一擁有者、已知限制、破壞性變更紀錄,以及對應是哪些測試檔案或指令等,由agent自行編列、擴充與維護.
 
-> 狀態:**定案(2026-10-14 run02,依主控複審之裁示)**.方案 C(原生 fetch);B1–B4 本輪修(R7、R10–R12);除錯輸出移除(R13);建置腳本依 dspec〈自有套件之發布與建置腳本〉(R14;2026-11-02 撤共用設定檔);另案事項見 R15;測試埠一律由作業系統配發(`listen(0)`)見 R16(2026-11-05 ul309b);Chromium 系瀏覽器之啟動一律經 w-playwright 見 R17(2026-11-13 pm-uil);首次取得 Playwright 受管瀏覽器集中於共用工具、時限對齊安裝預算見 R18(2026-11-25 tul632);detect 之容許中斷、選項讀取、網址佔位與令牌編碼見 R19–R21(2026-12-25).各條「修前」為 2026-10-14 實測(審計第 1 次),「測試」欄為對應測試檔與案例編號.全盤產物:`./tmp/w-ui-loginout-全盤.md`.
+> 狀態:**定案(2026-10-14 run02,依主控複審之裁示)**.方案 C(原生 fetch);B1–B4 本輪修(R7、R10–R12);除錯輸出移除(R13);建置腳本依 dspec〈自有套件之發布與建置腳本〉(R14;2026-11-02 撤共用設定檔);另案事項見 R15;測試埠一律由作業系統配發(`listen(0)`)見 R16(2026-11-05 ul309b);Chromium 系瀏覽器之啟動一律經 w-playwright 見 R17(2026-11-13 pm-uil);首次取得 Playwright 受管瀏覽器集中於共用工具、時限對齊安裝預算見 R18(2026-11-25 tul632);detect 之容許中斷、選項讀取、網址佔位與令牌編碼見 R19–R21(2026-12-25);登入與登出之先後、多實例、localStorage 存取失敗、驗證結果之判定見 R22–R25(2026-12-28).各條「修前」為 2026-10-14 實測(審計第 1 次),「測試」欄為對應測試檔與案例編號.全盤產物:`./tmp/w-ui-loginout-全盤.md`.
 
 ## 軸
 
@@ -21,6 +21,9 @@
 | 發 GET 請求 | `src/httpGet.mjs` 之 `httpGet`(R5);其他處不得直接呼叫 fetch/axios |
 | localStorage 鍵格式 `${site}:userToken` | 公開契約(下游 w-web-task `src/components/Rail.vue` 直接寫入),不可改 |
 | 對外錯誤物件 `{text, msg}` | login/logout/detect 之 core;非預期例外之包裝(R10) |
+| localStorage 令牌之寫入與清除 | 實例內 `setToken()`(R22);login、logout 皆經它,detect 只讀 |
+| 登入與登出之先後 | 模組層 `sessions`,以專案(site)為單位(R22) |
+| 實例之設定 | 建構時所建之 `conf`(R23);各函數不經 `window` 取用 |
 | 進行中之 detect | 實例內單一變數(R12);detect 重複呼叫、停止函數、logout 皆經它 |
 | 建置腳本 | `toolg/gDistRollup.mjs`(R14);依 dspec〈自有套件之發布與建置腳本〉,選項寫於本檔;測試以副本並指定 cwd 執行之 |
 
@@ -53,25 +56,27 @@
 
 ## R5 發 GET 請求只有一個出口,語意對齊原 axios 用法(Q1 方案 C、Q2 一般 Error)
 
-- **規則**:`src/httpGet.mjs` 之 `httpGet(url)` 為唯一出口;①method GET、標頭 `Accept: application/json, text/plain, */*`;②只有 2xx 為成功;③本文可 `JSON.parse` 者為解析結果,否則為原字串(空字串維持空字串);④成功 resolve `{ data, status, statusText, headers }`,headers 為小寫鍵之一般物件;⑤非 2xx 以一般 `Error` reject,message `Request failed with status code <N>`,並帶 `status` 與 `response`(形狀同④);⑥網路錯誤(含網址無法解析)以一般 `Error` reject,message `Network Error`,不附原始錯誤;⑦錯誤 message 與屬性不得含請求網址(網址帶 `?token=`);⑧不設逾時.
+- **規則**:`src/httpGet.mjs` 之 `httpGet(url)` 為唯一出口;①method GET、標頭 `Accept: application/json, text/plain, */*`;②只有 2xx 為成功;③本文可 `JSON.parse` 者為解析結果,否則為原字串(空字串維持空字串);④成功 resolve `{ data, status, statusText, headers }`,headers 為小寫鍵之一般物件;⑤非 2xx 以一般 `Error` reject,message `Request failed with status code <N>`,並帶 `status` 與 `response`(形狀同④),已收到狀態碼而讀取本文時中斷者亦同(本文視為空字串);⑥網路錯誤(含網址無法解析、2xx 而讀取本文時中斷)以一般 `Error` reject,message `Network Error`,不附原始錯誤;⑦錯誤 message 與屬性不得含請求網址(網址帶 `?token=`);⑧不設逾時.
 - **理由**:①–⑥ 對齊現行 axios 之可觀察行為(下游只讀 `data.token`、`data.user`,錯誤只 console.log);⑦ 同下游 w-web-perm `src/fetchJson.mjs` 之教訓(fetch 之例外訊息含網址);⑧ 下游 api、perm 之 e2e 以 `page.route` 攔截不回應拍「連線中」.
 - **修前**:三個呼叫點各自呼叫 axios(getApiCore、detect 之 checkTokenCore、logout core).
 - **行為變更(修後)**:login 連線錯誤之 msg 字串前綴由 `AxiosError:` 變為 `Error:`;logout/detect 之連線錯誤 msg 不再是 AxiosError(無 isAxiosError/code/config/request,改為帶 status/response 之一般 Error);procLogout(logout)、procCheckToken 收到之回應無 config/request.
-- **測試**:`test/api-httpGet.test.mjs`(H1–H9,Node 直打假伺服器);e2e 之 L5、L6、O1–O3、D1、D5、L-hang.
+- **測試**:`test/api-httpGet.test.mjs`(H1–H10,Node 直打假伺服器);e2e 之 L5、L6、O1–O3、D1、D5、L-hang.
 
 ## R6 localStorage 鍵格式為公開契約
 
-- **規則**:鍵為 `${site}:userToken`;login 成功寫入、失敗寫空字串;logout 一律寫空字串;detect 只讀.
+- **規則**:鍵為 `${site}:userToken`;login 成功寫入、失敗寫空字串;logout 寫空字串;detect 只讀.登入與登出先後呼叫時何者可寫入見 R22.
 - **理由**:下游 w-web-task 之登出直接寫 `'wtask:userToken'`.
-- **站點全集**:getToken、login core(讀)、login then/catch(寫)、detect core(讀)、logout(寫),修前 6 處手寫同一字串;修後收斂為實例內單一函式 `keyToken()`(格式不變,同一規則不再手寫多處).
+- **站點全集**:getToken、login core(讀)、login then/catch(寫)、detect core(讀)、logout(寫),修前 6 處手寫同一字串;修後收斂為實例內單一函式 `keyToken()`(格式不變,同一規則不再手寫多處).寫入另收斂為 `setToken()` 一處(R22):`Grep "localStorage\.setItem" src` → 恰 1 處.
 - **測試**:e2e 各案例斷言 LS 值(鍵名以字串 `probe:userToken` 直接寫在測試,確保格式未變).
 
 ## R7 網路函式於請求前檢查網址設定(對稱)
 
-- **規則**:logout 與 detect 對自 `opt.params` 取得之網址皆須於請求前檢查;為空即不發請求並以 `{text, msg}` 報錯.
+- **規則**:logout 與 detect 對自 `opt.params` 取得之網址皆須於請求前檢查;為空字串或純空白(瀏覽器會當成目前頁面之網址)即不發請求並以 `{text, msg}` 報錯.
 - **修前**:logout 已套(`無法取得登出用設定資訊`);detect 未套——未設 checkToken 時對目前頁面輪詢、HTML 當成功、永不登出(2026-10-14 實測).
 - **定案(B1,Q3)**:detect 於啟動時取 `getUrl('checkToken')`,為空即不啟動輪詢、不呼叫任何回呼,`detect()` 以 `{text:'無法取得驗證令牌用設定資訊', msg:'invalid urlCheckToken'}` reject(文字與 logout 之「無法取得登出用設定資訊」對稱);檢查在取代既有偵測之前(R12),故設定錯誤之呼叫不影響進行中之偵測.
-- **測試**:e2e-detect D4.
+- **單一判定**:`isUrl()`,用於 `checkToken`、`logOut` 之結果與 `urlForVerify`(R20).其他字串選項(`site`、`keyGlobal`、`defToken`、`apiName`、`apiNameForVerify`)依跨套件規格〈輸入參數之檢測機制〉S1,純空白依字面有效,不另拒.
+- **getApi**:`path` 須為非空字串,否則以字串 `invalid path: must be a non-empty string` reject,不發請求.
+- **測試**:e2e-detect D4;unit-options O12、O15.
 
 ## R8 對外錯誤一律 `{text, msg}`(B2,Q4)
 
@@ -86,10 +91,10 @@
 ## R10 對外錯誤一律 `{text, msg}`,非預期例外依流程包裝(B2,Q4)
 
 - **規則**:交給 afterLogin/loginError(及 login 回傳之 data)、afterLogout/logoutError(及 logout 回傳之 data)、detect 之 procLogout、以及 `detect()` 之 reject 者,一律為 `{text, msg}`.本套件自行判定之錯誤沿用既有文字;流程中之非預期例外(含流程內回呼拋錯,R11)包成:login `{text:'登入時發生例外', msg:<原拋出值>}`、logout `{text:'登出時發生例外', msg:<原拋出值>}`、detect `{text:'驗證令牌時發生例外', msg:<原拋出值>}`.已是 `{text, msg}` 形狀(物件且 `text` 為字串、具 `msg` 屬性)者原樣傳遞.
-- **msg 型別(L2,維持並文件化)**:login 之連線錯誤為字串(`err.toString()`,例 `Error: Request failed with status code 500`);logout、detect 之連線錯誤為 Error 物件(非 2xx 帶 status/response);非預期例外為原拋出值;其餘為字串代碼(`invalid token`、`invalid user`、`invalid urlLogOut`、`invalid urlCheckToken`)、伺服器之 msg(登入時驗證失敗)或回應物件(登出失敗、驗證令牌失敗).
+- **msg 型別(L2,維持並文件化)**:login 之連線錯誤為字串(`err.toString()`,例 `Error: Request failed with status code 500`);logout、detect 之連線錯誤為 Error 物件(非 2xx 帶 status/response);非預期例外為原拋出值;其餘為字串代碼(`invalid token`、`invalid user`、`invalid urlLogOut`、`invalid urlCheckToken`、`login superseded`)、伺服器之 msg(登入時驗證失敗)或回應物件(登出失敗、驗證令牌失敗).
 - **不變(下游依賴)**:login 成功之 `data.token`、`data.user`;loginError 之 `{text, msg}` 形狀;localStorage 鍵.
 - **修前**:afterGetUser、logout 之 procLogout 拋錯時 data 為原生 Error;procCheckToken 拋錯時 procLogout 收原生 Error;detect 啟動時之例外(如 params 值非字串)使 `detect()` reject 原生 Error.
-- **測試**:e2e-login B2-L、e2e-logout B2-O、B2-O2、e2e-detect B2-D、B2-D2.
+- **測試**:e2e-login B2-L、e2e-logout B2-O、B2-O2、e2e-detect B2-D、B2-D2;localStorage 存取失敗者見 R24.
 
 ## R11 回呼拋錯之處置依「流程內 hook / 結束通知」二分(B3,Q4)
 
@@ -125,6 +130,7 @@
 | `params` 值非字串時 `getUrl` 拋 TypeError | 直接呼叫 getUrl 時拋出;在 logout、detect 流程內則依 R10 包裝 |
 | 沒有令牌時 `getUrl` 之 `{token}` 為 `null` 字樣 | localStorage 無該鍵時 `getToken()` 為 null;login、logout 於發請求前已檢查令牌,不受影響 |
 | 令牌含不成對之代理字元時 `getUrl` 拋 URIError | `encodeURIComponent` 對此類字串拋錯;在 login、logout、detect 流程內則依 R10 包裝.伺服器簽發之令牌不含此類字元,接受不改 |
+| 驗證端點之網址含 `#` | 令牌接於其後而不送往伺服器;使用端不應於 API 網址寫 `#`,不處理 |
 | caniuse-lite 更新(Q6) | lockfile 釘 1.0.30001504;另案 |
 | wsemi `isDev()` 之 `if (location)` 防護無效 | 主控記為 wsemi 下一輪另案 |
 
@@ -179,10 +185,10 @@
 ## R19 detect 之容許中斷(timeErrorTolerant、procError、procRecover;2026-12-25)
 
 - **規則**:
-  1. **選項**:`timeErrorTolerant` 為毫秒、0 以上之整數,預設 0(不容許,行為同未有此選項時:請求懸置則一直等待,重試後仍失敗即停止並通知),無效取預設.
-  2. **可容許之範圍**:只有無從得知令牌是否有效者,即沒有得到回應(httpGet 之網路錯誤,不帶 status)與狀態碼 408、429、502、503、504(`STATUS_UNKNOWN` 單一清單).其餘狀態碼(含 401、403、500)、localStorage 令牌已清除、procCheckToken 回否或拋錯,立即停止並通知.同一輪之重試中任一次得到明確之錯誤回覆者,該輪即不屬無從得知.
+  1. **選項**:`timeErrorTolerant` 為毫秒、0 以上之整數,預設 0(不容許,行為同未有此選項時:請求懸置則一直等待,重試後仍失敗即停止並以最後一次之錯誤通知),無效取預設.
+  2. **可容許之範圍**:只有無從得知令牌是否有效者,即沒有得到回應(httpGet 之網路錯誤,不帶 status)與狀態碼 408、429、502、503、504(`STATUS_UNKNOWN` 單一清單).其餘狀態碼(含 401、403、500)、localStorage 令牌已清除、procCheckToken 回否或拋錯,立即停止並通知.同一輪之重試中任一次得到明確之錯誤回覆者,該輪即不屬無從得知,並以最近一次之明確錯誤通知(其後之無從得知者不取代它).
   3. **每個週期都看 localStorage 之令牌**,前一輪之請求懸置或 procCheckToken 尚未完成時亦同;已清除者立即通知.
-  4. **以累計之經過時間計,不以次數計,也不以兩個時刻相減計**:自第一次無從得知之那一輪送出請求時起,計時器每次觸發時把「距上一次觸發」加進已用時間(`timeUsed`),任一次得到 2xx 即歸零.請求失敗當下另以「距上一次觸發」暫算已用時間供判定,不寫回累計,以免重複計入.到時之判定:有結果者於該輪(含重試)失敗後判定,故到時當下先再檢查一次才放棄;請求懸置中者由每個週期之計時器判定,不等該請求結束.到時以最後一次之錯誤呼叫 procLogout 恰一次;一直懸置而沒有錯誤者以 `{text:'驗證令牌時遭遇錯誤', msg:Error('Network Error')}` 通知.
+  4. **以累計之經過時間計,不以次數計,也不以兩個時刻相減計**:自第一次無從得知之那一輪送出請求時起,計時器每次觸發時把「距上一次觸發」加進已用時間(`timeUsed`),任一次得到 2xx 即歸零.請求失敗當下另以「距上一次觸發」暫算已用時間供判定,不寫回累計,以免重複計入.到時之判定:有結果者於該輪(含重試)失敗後判定,故到時當下先再檢查一次才放棄;請求懸置中者由每個週期之計時器判定,不等該請求結束.到時以最後一次之錯誤(該輪已得明確之錯誤者為該錯誤)呼叫 procLogout 恰一次;一直懸置而沒有錯誤者以 `{text:'驗證令牌時遭遇錯誤', msg:Error('Network Error')}` 通知.
   5. **只計頁面實際在執行之時間**:時間取單調時鐘(wsemi `getTimeHp`),不受系統校時影響.距上一次觸發超過「週期加餘裕」者視為曾停頓(睡眠、分頁凍結、對話框擋住頁面),該間隔只計一個週期;未超過者照計.餘裕:前後兩次觸發時頁面皆可見者 5 秒(`SUSPEND_MARGIN_VISIBLE`,可見之頁面計時器不被節流),其餘含沒有 `document` 者 90 秒(`SUSPEND_MARGIN`,背景分頁每分鐘觸發一次須照計).計一個週期而不重新起算,故頁面反覆停頓時仍於有限次觸發內到時(次數不寫固定上限:停頓後瀏覽器先補觸發一次,下一次仍落在原時間格點,可能不足一個週期).
      **已用時間達容許時間而距上一次觸發超過兩個週期者**(背景分頁,或分頁隱藏時之短睡眠)每次中斷至多延後一次(`nTickDefer`,記不判定到時之觸發序號):由跨過該間隔之那次觸發記錄,該次觸發之期間內不判定到時,自再下一次觸發且距記錄之時刻(`tDefer`)滿一個週期起不再延後;只數觸發次數者得不到一個週期之緩衝(Chromium 於停頓後補觸發一次,下一次距喚醒為 0 到一個週期之任意值).記錄(`defer`)與判定(`isExpired`,只讀)分開;在判定當下才記錄者,閒置中喚醒時送出之新一輪只要失敗即登出,因為該當下距剛才之觸發只有數毫秒.
      - **照計之間隔**:不論睡前該輪已失敗(觸發時閒置)或請求仍在途皆延後;在途請求之失敗先於計時器處理者,於失敗當下即記為延後至下一次觸發,兩種先後之結果相同.
@@ -197,20 +203,52 @@
 
 ## R20 選項一律經 getOptReader 讀取(2026-12-25)
 
-- **規則**:建構子、login、logout、detect 之 `opt` 皆以 wsemi `getOptReader` 讀取,每鍵一次;`opt` 須為一般物件且只認自有屬性,無效值視為未給而取預設,不拋錯(例外見下).整數類以 `rd.int` 讀取,用轉換後之數值:`timePeriod` 1 至 2147483647(計時器上限)、`timeWaitAnimation` 0 至 2147483647、`retry` 與 `timeErrorTolerant` 0 以上;字串類須為非空字串;回呼須為函數.
-- **例外(決定令牌送往何處者)**:建構子之 `urlForVerify`、`apiName`、`apiNameForVerify` 以 `rd.strict` 讀取,給了而無效(含讀取時拋錯)即於建構時拋錯 `invalid opt.<鍵>: must be …`,訊息不含該值,不改用預設.`undefined`、`null` 為未給;`urlForVerify` 之空字串代表不指定(文件所載),另兩鍵之空字串為無效.建構子之 `opt` 給了而非一般物件(類別實例、繼承物件、陣列、字串、數字)時無從得知是否給了上述三鍵,故拋 `invalid opt: must be a readable object`;login、logout、detect 之 `opt` 非一般物件者仍視為未給.
+- **規則**:建構子、login、logout、detect 之 `opt` 皆以 wsemi `getOptReader` 讀取,每鍵一次;`opt` 須為一般物件且只認自有屬性,無效值視為未給而取預設,不拋錯(例外見下).整數類以 `rd.int` 讀取,用轉換後之數值:`timePeriod` 1 至 2147483647(計時器上限)、`timeWaitAnimation` 0 至 2147483647、`retry` 與 `timeErrorTolerant` 0 至 9007199254740991(安全整數上限);`params` 須為一般物件(`isPlainObj`,不看自訂標籤);字串類須為非空字串;回呼須為函數.
+- **例外(決定令牌送往何處者)**:建構子之 `urlForVerify`、`apiName`、`apiNameForVerify` 以 `rd.strict` 讀取,給了而無效(含讀取時拋錯)即於建構時拋錯 `invalid opt.<鍵>: must be …`,訊息不含該值,不改用預設.`undefined`、`null` 為未給;`urlForVerify` 之空字串代表不指定(文件所載),給純空白者亦拋錯 `invalid opt.urlForVerify: must be a non-blank string`(R7);另兩鍵之空字串為無效.建構子之 `opt` 給了而非一般物件(類別實例、繼承物件、陣列、字串、數字)時無從得知是否給了上述三鍵,故拋 `invalid opt: must be a readable object`;login、logout、detect 之 `opt` 非一般物件者仍視為未給.
 - **理由**:瀏覽器計時器之延遲超過 2147483647 時會被當成極短之間隔而連續請求;`retry` 為 `Infinity` 時重試無間隔且無止盡.三鍵改用預設時,令牌會送往使用端沒有指定之位址而登入照樣顯示成功或失敗,看不出設定寫錯,故拋錯.
-- **盤點指令**:`Grep "get\(opt" src` → 0 命中;`Grep "rd\.strict\(" src` → 恰 3 處(上列三鍵);新增決定令牌送往何處之選項時須一併用 `rd.strict`.
-- **測試**:`test/unit-options.test.mjs` O1–O4b;e2e-options P3–P8、P11.
+- **讀取次序**:四處 `getOptReader` 皆以第 3 參數 `keys` 列出全部業務鍵,於入口依序預讀,`debug` 最後才讀;增減選項時須同步改 `keys`.
+- **盤點指令**:`Grep "get\(opt" src` → 0 命中;`Grep "getOptReader\(" src` → 恰 4 處且皆含 `keys:`;`Grep "rd\.strict\(" src` → 恰 3 處(上列三鍵);新增決定令牌送往何處之選項時須一併用 `rd.strict`.
+- **測試**:`test/unit-options.test.mjs` O1–O4b、O12–O14、O17、O18;e2e-options P3–P8、P11.
 
 ## R21 網址佔位以字面全部取代,令牌編碼後才併入網址(2026-12-25)
 
 - **規則**:`getUrl` 之 `{token}`、`{origin}`、`{originNoPort}`、`{base}`、`{baseNoPort}` 皆以 wsemi `replace` 取代全部出現處,值內之 `$&` 等不展開;令牌併入網址之站點一律以 `encodeURIComponent` 編碼.範本非字串者拋 TypeError(R10 包裝之依據).
-- **站點全集**(令牌併入網址):`getUrl`(detect 與 logout 之網址由此取得)、login 之 `?token=`(`urlForVerify` 與 `apiNameForVerify` 共用同一段),共 2 處.
+- **站點全集**(令牌併入網址):`getUrl`(detect 與 logout 之網址由此取得)、`addToken()`(login 之 `urlForVerify` 與 `apiNameForVerify` 共用;網址已含 `?` 者以 `&` 接上),共 2 處(`Grep "encodeURIComponent\(" src`).
 - **相容**:只含英數字與 `-`、`_`、`.`、`~` 之令牌編碼前後相同,不受影響;含 `+`、`%`、`&`、`#` 等字元者,伺服器由收到被改變或截斷之值改為收到原令牌;使用端若已自行先編碼者須移除,否則會編碼兩次.
-- **測試**:`test/unit-options.test.mjs` O5–O9;e2e-options P2、P9、P10.
+- **測試**:`test/unit-options.test.mjs` O5–O9、O11;e2e-options P2、P9、P10.
 
-## 測試清單(由 R1–R14、R16–R21 衍生)
+## R22 登入與登出先後呼叫時以後呼叫者為準(2026-12-28)
+
+- **規則**:
+  1. **世代**:以專案(site)為單位記一個遞增之世代,每次 login 開始、logout 開始皆遞增;清除令牌不遞增(較晚開始而尚未完成之登入不得因此失效).login 完成時世代已與開始時不同者,不論成敗皆不寫入、不清除令牌,`state` 為 `false`,以固定之 `{text:'登入已被後續之登入或登出取代', msg:'login superseded'}` 呼叫 afterLogin 與 loginError.不以逐處加旗標之方式處理.
+  2. **檢查兩次**:取得使用者資訊後、afterGetUser 之前一次(已被取代者不執行 afterGetUser),寫入前再一次(afterGetUser 等待期間亦可能被取代).
+  3. **唯一寫入處**:令牌之寫入與清除只在 `setToken()`.
+  4. **logout 完成時清除令牌**,惟登出期間已另有較晚開始之 login 以其他令牌登入成功者不清除;以所登出之同一令牌再次登入成功者照樣清除.登出期間開始而登出完成時尚未完成之登入,所用令牌與所登出者相同即不生效(於 `session.logins` 標記),不同者照常完成並寫入;結果不隨兩者之完成先後而變.
+  5. **連續登出**:同一實例前一次之登出請求尚未完成而網址相同者共用該請求;各次之流程內回呼、清除與結束通知照常執行.
+  6. detect 只讀令牌,無寫入處;進行中之一輪於停止後完成者不呼叫回呼(R12①).
+- **已知限制**:只於同一頁面之同一份模組內判定;其他分頁、使用端直接改寫 localStorage、或同一頁面載入兩份本套件者不在內.共用登出請求只限同一實例.
+- **盤點指令**:`Grep "localStorage\.setItem" src` → 恰 1 處(`setToken`);`Grep "nextEpoch\(" src` → 3 處(定義、login 開始、logout 開始).
+- **測試**:`test/unit-token.test.mjs` TK1–TK5(含 TK4c、TK4d)、TK8、TK8b.
+
+## R23 多實例:各以建構時之設定為準(2026-12-28)
+
+- **規則**:各函數一律用建構時之 `site` 與 `conf`,不經 `window[keyGlobal]` 取用.`window[keyGlobal]` 與 `conf` 為同一物件,就地改寫其網址者照常採用;換掉整個物件或改寫其 `site` 者不影響既有實例.`window[keyGlobal]` 已為其他專案之設定(`site` 為非空字串且不同)者,建構時拋錯 `invalid opt.keyGlobal: must be a key not used by another site`,不覆寫;同一專案重複建立不拋錯,全域參數為最後建立者.
+- **鍵名以字面使用**:`keyGlobal` 與 `params` 之鍵以路徑陣列或中括號存取,不組成字串路徑;`getValue('a.b')` 取鍵 `a.b`,不取巢狀之值.
+- **盤點指令**:`Grep "window\[|get\(window" src` → 恰 3 處(可見與否、檢查是否已被占用、寫入);`Grep "getValue\('site'\)" src` → 0 處.
+- **測試**:`test/unit-token.test.mjs` MI1–MI5;`test/unit-options.test.mjs` O10、O10b.
+
+## R24 localStorage 存取失敗依流程回報,不使 login 與 logout reject(2026-12-28)
+
+- **規則**:login 寫入失敗視為登入失敗(`登入時發生例外`),並清除原有之令牌;logout 清除失敗視為登出失敗(`登出時發生例外`);兩者原已失敗而清除又失敗者保留原錯誤.讀取失敗屬流程中之非預期例外(R10).皆照常呼叫結果回呼.
+- **測試**:`test/unit-token.test.mjs` TK6、TK6b、TK7、TK7b.
+
+## R25 登入驗證結果只認 success(2026-12-28)
+
+- **規則**:驗證端點之回應 `state` 為 `success` 且 `msg` 為有內容之物件者才算登入成功;`state` 為 `error` 者為「登入時驗證失敗」並帶其 `msg`;其餘(其他狀態、沒有 `state`、非物件)一律為「登入時無法取得使用者資訊」.
+- **依據**:已知使用端之伺服器以同一轉換函數回傳,`state` 只有 `success`(`msg` 為使用者物件)、`error`、`cancelled` 三種,只認 `success` 不會誤拒.
+- **測試**:`test/unit-token.test.mjs` TK9;e2e-login L1、L4、L7、L8.
+
+## 測試清單(由 R1–R14、R16–R25 衍生)
 
 主機:正式模式 `127.0.0.1`,開發模式 `localhost`(標 dev 者).
 
@@ -223,13 +261,15 @@
 | unit-build | B1 | 同上之建置輸出 | 無 UNRESOLVED_IMPORT/MISSING_GLOBAL_NAME 警告、log 無 `invalid runin` | R2、R14 |
 | unit-build | B2 | UMD 標頭 | `module.exports=x()` 無參數、標頭無 `require(` | R3 |
 | unit-build | B3 | Node 載入 | `require` 建出之 UMD、`import` src 皆得 function | R4 |
-| unit-build | P1 | 建構子 site 無效 | `wui('')`、`wui()` 拋 `invalid site` | — |
+| unit-build | P1 | 建構子 site 無效 | `wui('')`、`wui()` 拋 `invalid site: must be a non-empty string` | — |
 | unit-docs | DC1–DC4 | README/JSDoc | 範例鍵在 params、全域名、dev 連結、params 型別、detect 回傳、錯誤物件說明 | R9 |
 | unit-docs | DC5、DC6 | 容許中斷與破壞性變更之說明 | README 與 JSDoc 載明建議值、停頓之界線、到時多等一次與晚於容許時間之上限、procError 之門檻、可容許之狀態碼、暫時無法判定之回覆由 procCheckToken 回傳真值;README 之 Breaking changes 逐項列出 | R9、R19–R21 |
 | unit-docs | DC7 | 範例之登出網址 | README 與 JSDoc 之 w-web-sso 登出網址為 `sso/api/logoutByToken` | R9 |
 | unit-detectTolerant | T1–T3 | 中斷短於、達到容許時間,多次短中斷 | procLogout 次數與時刻、最後一次之錯誤、不累計;不同週期之到達時刻相同;週期長於 1 分鐘 | R19 規則 4、5 |
 | unit-detectTolerant | T4、T9、T9b | 令牌被清除(閒置、請求懸置、procCheckToken 等待中) | 下一週期即通知,不等在途者 | R19 規則 3 |
 | unit-detectTolerant | T5、T6、T13–T13c | 狀態碼逐一;同輪之明確回覆 | 400、401、403、404、500、501、505 立即;408、429、502、503、504 可容許 | R19 規則 2 |
+| unit-docs | DC8、DC9 | 數值上限、晚於 1.0.111 之破壞性變更 | README 與 JSDoc 載明 `retry`、`timeErrorTolerant` 之上限;Breaking changes 逐項列出;JSDoc 載明登入被取代之固定訊息與 `keyGlobal` 之限制 | R9、R20、R22、R23 |
+| unit-detectTolerant | T13d–T13f | 同一輪先有明確之錯誤;已收到狀態碼而本文中斷 | 以最近一次之明確錯誤通知;未設定容許時間者為最後一次之錯誤;非 2xx 而本文中斷者立即停止 | R5、R19 規則 1、2 |
 | unit-detectTolerant | T7–T7c | 未給、0、無效值、數字字串 | 行為同不容許,不呼叫 procError 與 procRecover | R19 規則 1 |
 | unit-detectTolerant | T8–T8g | 請求懸置 | 到時通知恰一次、單一請求、已用時間達容許時間之一半即 procError(恰為一半、容許時間短於一個週期)、先錯誤後懸置、重試懸置、回應較慢、恢復後之新中斷 | R19 規則 4、6 |
 | unit-detectTolerant | T10–T10f | 睡眠、背景節流、校時 | 停頓不計入而接續累計、每分鐘一次不視為停頓且到時多等一次觸發、系統時間前後調整一天不影響 | R19 規則 5 |
@@ -246,9 +286,17 @@
 | unit-options | O3b、O3c | 決定令牌送往何處之三鍵 | 無效值(含讀取時拋錯)於建構時拋錯且訊息不含該值、不寫 window、不送請求;未給與空字串之處置;有效值即為送往之處 | R20 |
 | unit-options | O4、O4b | 設定物件之種類、未給 | 非一般物件者建構時拋錯,login、logout、detect 視為未給;未給與 null 取預設 | R20 |
 | unit-options | O5–O9 | 佔位取代與令牌編碼 | 全部出現處、字面取代、TypeError、伺服器端解析得原令牌 | R21 |
+| unit-options | O10、O10b | `keyGlobal` 與 `params` 之鍵含「.」「[」 | 登入、偵測、登出、取值皆照常;只存取本專案之 localStorage 鍵 | R23 |
+| unit-options | O11、O12 | 驗證端點已含查詢字串;網址為純空白 | 令牌以 `&` 接上;不送出請求 | R7、R20、R21 |
+| unit-options | O13–O18 | defToken、timeWaitAnimation、params、getApi 之路徑、site、讀取次序、`debug` 之提示 | 開發模式實際送出之令牌;一般物件之判定;無效者之訊息;`debug` 最後讀且每鍵一次;改用預設者各有一則提示,標明所屬函數、鍵名與應有之種類 | R7、R20 |
+| unit-token | TK1–TK5 | 登入未完成時登出或再次登入;登出未完成時登入 | 成敗 × 完成先後逐格;固定訊息恰一次;localStorage 之值;以專案為單位 | R22 |
+| unit-token | TK6–TK7b | localStorage 無法寫入、無法讀取 | `{text,msg}` 經結果回呼回報,不 reject | R24 |
+| unit-token | TK8、TK8b | 連續登出 | 請求數、各自之回呼、完成後再次登出照常送出 | R22 規則 5 |
+| unit-token | TK9 | 驗證結果之各種形式 | 只有 success 且 msg 有內容者成功 | R25 |
+| unit-token | MI1–MI5 | 多實例 | 同鍵不同專案拋錯;各用自己之網址、令牌與 localStorage 鍵 | R23 |
 | e2e-detectTolerant | N1–N9 | 真瀏覽器之中斷與恢復、到時、懸置、他分頁登出、401、未給選項、睡眠、停止、登出 | 回呼之先後與次數、請求數、localStorage | R19 |
 | e2e-detectTolerant | N10–N10c | 真瀏覽器之對話框擋住頁面長於容許時間(真實時間,縮小週期與容許時間) | N10 停頓短於判定停頓之界線:延後一次判定,不登出,關閉後繼續檢查;N10b 停頓長於界線:無任何通知;N10c 分頁隱藏而該輪剛失敗時停頓:恢復後第一輪仍失敗不登出,下一輪成功即恢復 | R19 規則 5 |
-| api-httpGet | H1–H9 | httpGet 語意 | 見 R5 ①–⑧ 逐點 | R5 |
+| api-httpGet | H1–H10 | httpGet 語意 | 見 R5 ①–⑧ 逐點 | R5 |
 | e2e-login | L1–L4、L7–L8、L10 | 成功與伺服器判定之失敗 | text 原文、`{token,user}`、LS、請求路徑與 Accept | R4、R6 |
 | e2e-login | L2、L9(dev 與正式) | 缺 token、`?token=error` | defToken、不送請求 | R4 |
 | e2e-login | L3 | LS 有 token | 成功 | R6 |
@@ -289,7 +337,6 @@
 | unit-pwInstall | PI4 | 真下載可由輸出點算 | `install-output` 內每個 `Downloading … from` 計一項並印一行(不印網址),進度行與其他標籤不計;完成行含項數 | R18 規則 5 |
 | unit-pwInstall | PI5 | 啟動不安裝 | `launchChromium` 傳給 `wpw.launchChromium` 之選項 `autoInstall` 恆為 `false`(呼叫端給 `true` 亦被覆蓋),其餘選項原樣 | R18 規則 3 |
 | unit-pwInstall | PI6 | 站點全集(靜態) | `wpw.ensureChromium(` 只在 `e2eLib`;`src`、`test`、`toolg` 無 `autoInstall: true`(自身樣本除外);直接 `await launchChromium(` 之測試檔皆經 `setupE2e`;`e2eHelpers` 去註解後恰一處 `ensureE2eBrowser(` 且為 `await` | R18 規則 1、3 |
-| (刻意不測) | — | login 內 `invalid site` | 只在竄改 `window[keyGlobal].site` 時可達 | — |
 
 ## e2e 落地映射(對應全域技能 role-coder-for-test-e2e §3)
 

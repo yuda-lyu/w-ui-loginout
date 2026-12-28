@@ -95,6 +95,14 @@ describe('api-httpGet', function() {
             if (p === '/hang') {
                 return //不回應
             }
+            if (p === '/s299' || p === '/s300') {
+                res.writeHead(Number(p.slice(2)), { 'Content-Type': 'text/plain' })
+                return res.end('edge')
+            }
+            if (p === '/cut200' || p === '/cut401') {
+                res.writeHead(Number(p.slice(4)), { 'Content-Type': 'application/json', 'Content-Length': 1000, 'X-Probe': 'A' })
+                return res.write('{"state":') //只送出部分本文, 由測試於收到標頭後中斷連線
+            }
             res.writeHead(404)
             res.end()
         })
@@ -192,6 +200,54 @@ describe('api-httpGet', function() {
         let r = await httpGet(`${base}/redirect`)
         assert.strictEqual(r.status, 200)
         assert.deepStrictEqual(r.data, { state: 'success', msg: { a: 1 } })
+    })
+
+    it('H9 收到標頭後本文中斷: 非2xx者仍以狀態碼reject(本文視為空字串), 2xx者為Network Error', async function() {
+        let fetchReal = globalThis.fetch
+        let n = 0
+
+        //收到標頭後才中斷連線, 使中斷確實發生於讀取本文時
+        globalThis.fetch = async (...args) => {
+            let res = await fetchReal(...args)
+            n += 1
+            for (let s of sockets) {
+                s.destroy()
+            }
+            return res
+        }
+        try {
+            let url = `${base}/cut401?token=secret`
+            let err = await httpGet(url).then(() => null, (e) => e)
+            assert.strictEqual(n, 1)
+            assert.strictEqual(err.message, 'Request failed with status code 401')
+            assert.strictEqual(err.status, 401)
+            assert.strictEqual(err.response.status, 401)
+            assert.strictEqual(err.response.data, '')
+            assert.strictEqual(err.response.headers['x-probe'], 'A')
+            assert.strictEqual(err.cause, undefined)
+            noUrl(err, url)
+
+            url = `${base}/cut200?token=secret`
+            err = await httpGet(url).then(() => null, (e) => e)
+            assert.strictEqual(n, 2)
+            assert.strictEqual(err.message, 'Network Error')
+            assert.deepStrictEqual(Object.keys(err), [])
+            noUrl(err, url)
+        }
+        finally {
+            globalThis.fetch = fetchReal
+        }
+    })
+
+    it('H10 成功之範圍為200至299: 299為resolve, 300為reject且帶status', async function() {
+        let r = await httpGet(`${base}/s299`)
+        assert.strictEqual(r.status, 299)
+        assert.strictEqual(r.data, 'edge')
+        let err = await httpGet(`${base}/s300`).then(() => null, (e) => e)
+        assert.ok(err instanceof Error)
+        assert.strictEqual(err.message, 'Request failed with status code 300')
+        assert.strictEqual(err.status, 300)
+        assert.strictEqual(err.response.data, 'edge')
     })
 
     it('H8 不設逾時: 伺服器不回應時於觀察窗內維持懸置', async function() {

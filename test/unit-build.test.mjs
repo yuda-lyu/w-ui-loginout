@@ -64,9 +64,9 @@ describe('unit-build', function() {
 
     it('P1 建構子site無效即拋invalid site(檢查先於存取window)', async function() {
         let ms = await import(pathToFileURL(path.join(fdSrcAbs(), 'WUiLoginout.mjs')).href)
-        assert.throws(() => ms.default(''), /invalid site/)
-        assert.throws(() => ms.default(), /invalid site/)
-        assert.throws(() => ms.default(123), /invalid site/)
+        assert.throws(() => ms.default(''), /^Error: invalid site: must be a non-empty string$/)
+        assert.throws(() => ms.default(), /^Error: invalid site: must be a non-empty string$/)
+        assert.throws(() => ms.default(123), /^Error: invalid site: must be a non-empty string$/)
     })
 
 })
