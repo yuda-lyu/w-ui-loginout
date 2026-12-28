@@ -49,8 +49,8 @@
 import isDev from 'wsemi/src/isDev.mjs'
 import isstr from 'wsemi/src/isstr.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
-import isobj from 'wsemi/src/isobj.mjs'
 import iseobj from 'wsemi/src/iseobj.mjs'
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import ispm from 'wsemi/src/ispm.mjs'
 import delay from 'wsemi/src/delay.mjs'
@@ -71,6 +71,38 @@ let SUSPEND_MARGIN = 90 * 1000
 
 //SUSPEND_MARGIN_VISIBLE, 頁面可見時判定曾停頓之餘裕(ms): 可見之頁面計時器不被節流, 只需容納頁面繁忙所致之延後
 let SUSPEND_MARGIN_VISIBLE = 5 * 1000
+
+
+//sessions, 各專案(site)之登入狀態, 同一專案之各實例共用同一localStorage鍵, 故以專案為單位而不以實例
+let sessions = new Map()
+
+
+//getSession, 取專案之登入狀態{epoch,epochSaved,tokenSaved,logins}: epoch為世代, 每次登入開始與登出開始皆遞增, 登入完成時世代已不同者即不得改動令牌; epochSaved與tokenSaved為最近一次寫入令牌之登入之世代與該令牌; logins為尚未完成之登入{token,revoked}, 供登出完成時標記以所登出之令牌登入者
+function getSession(site) {
+    if (!sessions.has(site)) {
+        sessions.set(site, { epoch: 0, epochSaved: 0, tokenSaved: '', logins: new Set() })
+    }
+    return sessions.get(site)
+}
+
+
+//nextEpoch, 世代遞增並回傳新世代
+function nextEpoch(session) {
+    session.epoch += 1
+    return session.epoch
+}
+
+
+//isUrl, 檢查是否為可送出請求之網址字串, 空字串與純空白皆否(純空白會被瀏覽器當成目前頁面之網址)
+function isUrl(url) {
+    return isestr(url) &amp;&amp; url.trim() !== ''
+}
+
+
+//addToken, 令牌編碼後併入網址, 網址已含查詢字串者接於其後
+function addToken(url, token) {
+    return `${url}${url.includes('?') ? '&amp;' : '?'}token=${encodeURIComponent(token)}`
+}
 
 
 //toErr, 對外錯誤一律為{text,msg}: 已是此形狀者原樣回傳, 否則(流程中之非預期例外)包成{text,msg}, msg為原拋出值
@@ -115,23 +147,32 @@ function notify(fun, ...args) {
  * login之連線錯誤為字串(例'Error: Request failed with status code 500')；logout、detect之連線錯誤為Error物件(非2xx時帶status與response)；
  * 流程中之非預期例外為原拋出值(text為'登入時發生例外'、'登出時發生例外'、'驗證令牌時發生例外')；其餘為字串代碼、伺服器回傳之msg或回應物件
  *
+ * login之驗證結果只認state為success且msg為有內容之物件(即使用者物件)；state為error者以其msg為錯誤內容，其餘一律視為無法取得使用者資訊
+ *
+ * login與logout先後呼叫時以後呼叫者為準(只於同一頁面內判定，不含其他分頁):
+ * login完成前又呼叫login、logout，或較早呼叫而尚未完成之logout於其間登出了同一令牌者，該次login不論成敗皆不生效，不寫入亦不清除令牌，結果為{text:'登入已被後續之登入或登出取代',msg:'login superseded'}，照常呼叫afterLogin與loginError；
+ * logout完成時清除令牌，惟登出期間已另以其他令牌登入成功者不清除；前一次logout之請求尚未完成而再次呼叫者，同一網址不重複送出請求，各次之回呼照常呼叫；
+ * 無法寫入localStorage時login視為失敗，無法清除時logout視為失敗
+ *
+ * 各實例以自己建構時之設定為準；同一頁面使用多個專案(site)時須各給不同之keyGlobal，已為其他專案所用者拋錯'invalid opt.keyGlobal: must be a key not used by another site'
+ *
  * 回呼拋錯之處置:
  * 流程內回呼(login之afterGetUser、logout之procLogout、detect之procCheckToken)拋錯視為該流程失敗，錯誤包成{text,msg}後走錯誤通道；
  * 結束通知回呼(afterLogin、loginSuccess、loginError、afterLogout、logoutSuccess、logoutError、detect之procLogout、procError、procRecover)拋錯不吞，
  * login與logout以原拋出值reject，detect之procLogout、procError、procRecover於計時器內呼叫故成為未處理之rejection；結束通知被呼叫前，本套件之狀態變更皆已完成
  *
  * 設定物件(本函數與login、logout、detect之opt)須為一般物件，只讀其自有屬性，無效之值視為未給而取預設值；
- * 例外為本函數之urlForVerify、apiName、apiNameForVerify，三者決定令牌送往何處，給了而無效(含讀取時拋錯)即拋錯而不改用預設值，訊息例如'invalid opt.urlForVerify: must be a string'，本函數之opt給了而非一般物件者拋錯'invalid opt: must be a readable object'
+ * 例外為本函數之urlForVerify、apiName、apiNameForVerify，三者決定令牌送往何處，給了而無效(含讀取時拋錯，urlForVerify另含純空白)即拋錯而不改用預設值，訊息例如'invalid opt.urlForVerify: must be a string'，本函數之opt給了而非一般物件者拋錯'invalid opt: must be a readable object'
  *
  * detect之選項(皆為選填):
  * timePeriod為輪詢週期毫秒整數(1至2147483647，預設2000)；
  * procCheckToken(res)判定檢查令牌之回應是否有效，回傳真值(或resolve為真值之Promise)代表有效，未給時任何2xx回應皆視為有效；
  * procLogout(err)於偵測因失敗而停止時呼叫一次，err為{text,msg}；
- * timeErrorTolerant為暫時無法檢查令牌時之容許毫秒整數(0以上，預設0代表不容許，重試後仍失敗即停止並呼叫procLogout)，見下；
+ * timeErrorTolerant為暫時無法檢查令牌時之容許毫秒整數(0至9007199254740991，預設0代表不容許，重試後仍失敗即停止並呼叫procLogout)，見下；
  * procError(err)於容許期間每次中斷呼叫一次，err為{text,msg}，時機為該次檢查(含重試)失敗時，請求一直沒有回應者則於已用時間達容許時間之一半時；procRecover()於其後第一次檢查成功時呼叫一次；未給timeErrorTolerant或為0時兩者皆不呼叫
  *
  * detect之容許中斷(timeErrorTolerant大於0):
- * 只容許無從得知令牌是否有效者，即沒有得到回應(網路錯誤、請求懸置)與狀態碼408、429、502、503、504；其餘狀態碼(含401、403、500)、localStorage內之令牌已清除、procCheckToken回傳否或拋錯，皆立即停止並呼叫procLogout；
+ * 只容許無從得知令牌是否有效者，即沒有得到回應(網路錯誤、請求懸置)與狀態碼408、429、502、503、504；其餘狀態碼(含401、403、500)、localStorage內之令牌已清除、procCheckToken回傳否或拋錯，皆立即停止並呼叫procLogout；同一輪之重試中曾得到上列其餘狀態碼者，以該錯誤呼叫procLogout；
  * 以經過時間計，自第一次無從得知之檢查送出時起累計，任一次檢查得到2xx即歸零，達容許時間仍未恢復即停止並以最後一次之錯誤呼叫procLogout；
  * 只計頁面實際在執行之時間，裝置睡眠、分頁凍結或對話框(例如alert)擋住頁面之停頓不計，恢復後接續累計；停頓由計時器久未觸發得知，頁面可見時為超過timePeriod加5秒，分頁在背景時瀏覽器會把計時器放慢至每分鐘一次，故為超過timePeriod加90秒，未超過者分不出來而照計；
  * 分頁在背景時照計之間隔可能含短暫睡眠，故已用時間達容許時間而該次觸發距前次已逾兩個週期者，每次中斷會多等一次觸發再判定，睡前之檢查已失敗或仍在途皆同；至多晚於容許時間約兩次觸發之間隔才通知，最後一次檢查沒有立即失敗者另加其等待時間，合計不超過三次；
@@ -139,17 +180,17 @@ function notify(fun, ...args) {
  *
  * 檢查令牌之回應為暫時無法判定者(例如伺服器回報該來源暫時被封鎖)不代表令牌失效，procCheckToken應回傳真值以略過該輪，見範例
  *
- * @param {String} site 輸入專案名稱字串
+ * @param {String} site 輸入專案名稱字串，須為非空字串，否則拋錯'invalid site: must be a non-empty string'
  * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Object} [opt.params={}] 輸入儲存至全域window參數物件，可含網址模板例如logOut、checkToken，模板內可用{token}、{origin}、{originNoPort}、{base}、{baseNoPort}，各佔位之全部出現處皆取代，{token}以encodeURIComponent編碼，預設{}
- * @param {String} [opt.keyGlobal='___params___'] 輸入取得全域window參數用鍵字串，預設'___params___'
+ * @param {Object} [opt.params={}] 輸入儲存至全域window參數物件，須為一般物件，否則視為未給，可含網址模板例如logOut、checkToken，兩者為空字串或純空白者視為未設定，模板內可用{token}、{origin}、{originNoPort}、{base}、{baseNoPort}，各佔位之全部出現處皆取代，{token}以encodeURIComponent編碼，預設{}
+ * @param {String} [opt.keyGlobal='___params___'] 輸入取得全域window參數用鍵字串，以字面使用，不同專案須各給不同之鍵，預設'___params___'
  * @param {Integer} [opt.timeWaitAnimation=0] 輸入等待連線動畫展示延遲時間毫秒整數，0至2147483647，預設0
  * @param {String} [opt.defToken='sys'] 輸入預設token字串，預設'sys'
  * @param {String} [opt.apiName='api'] 輸入預設api用子目錄字串，須為非空字串，給了而無效時拋錯，預設'api'
  * @param {String} [opt.apiNameForVerify='getUserByToken'] 輸入apiName子目錄下，須呼叫傳入token取得使用者物件之api名稱字串，須為非空字串，給了而無效時拋錯，預設'getUserByToken'
- * @param {String} [opt.urlForVerify=''] 輸入指定api網址字串，呼叫傳入token取得使用者物件，若給非空字串則會取消使用apiNameForVerify之功能，給''代表不指定，給了而非字串時拋錯，預設''
- * @param {Integer} [opt.retry=3] 輸入detect檢查令牌失敗時之重試次數整數，0以上，預設為3
- * @returns {Object} 回傳輔助函數物件，可使用'parseUrl'、'getTokenFromUrl'、'getToken'、'getValue'、'getUrl'、'getApi'、'login'、'detect'、'logout'；detect啟動成功時回傳停止偵測函數，未設定params.checkToken時reject{text,msg}；同一實例重複呼叫detect會取代進行中之偵測，logout會停止進行中之偵測；logout之procLogout與detect之procCheckToken收到之回應為{data,status,statusText,headers}
+ * @param {String} [opt.urlForVerify=''] 輸入指定api網址字串，呼叫傳入token取得使用者物件，若給非空字串則會取消使用apiNameForVerify之功能，令牌以查詢參數token併入，網址可已含查詢字串，給''代表不指定，給了而非字串或為純空白時拋錯，預設''
+ * @param {Integer} [opt.retry=3] 輸入detect檢查令牌失敗時之重試次數整數，0至9007199254740991，預設為3
+ * @returns {Object} 回傳輔助函數物件，可使用'parseUrl'、'getTokenFromUrl'、'getToken'、'getValue'、'getUrl'、'getApi'、'login'、'detect'、'logout'；getValue(key)之鍵以字面比對，不解析路徑；getApi(path)之path須為非空字串，否則以字串'invalid path: must be a non-empty string' reject；detect啟動成功時回傳停止偵測函數，未設定params.checkToken時reject{text,msg}；同一實例重複呼叫detect會取代進行中之偵測，logout會停止進行中之偵測；logout之procLogout與detect之procCheckToken收到之回應為{data,status,statusText,headers}
  * @example
  * import wui from 'w-ui-loginout/src/WUiLoginout.mjs'
  *
@@ -213,14 +254,14 @@ function WUiLoginout(site, opt = {}) {
 
     //check site
     if (!isestr(site)) {
-        throw new Error(`invalid site`)
+        throw new Error('invalid site: must be a non-empty string')
     }
 
-    //rd
-    let rd = getOptReader('w-ui-loginout', opt)
+    //rd, 依序預讀各鍵使debug最後才讀
+    let rd = getOptReader('w-ui-loginout', opt, { keys: ['params', 'keyGlobal', 'timeWaitAnimation', 'defToken', 'apiName', 'apiNameForVerify', 'urlForVerify', 'retry'] })
 
     //params
-    let params = rd('params', {}, isobj, 'an object')
+    let params = rd('params', {}, isPlainObj, 'a plain object')
     // console.log('params', params)
 
     //keyGlobal
@@ -240,6 +281,9 @@ function WUiLoginout(site, opt = {}) {
 
     //urlForVerify, 空字串代表不指定
     let urlForVerify = rd.strict('urlForVerify', '', isstr, 'a string')
+    if (urlForVerify !== '' &amp;&amp; !isUrl(urlForVerify)) {
+        throw new Error('invalid opt.urlForVerify: must be a non-blank string')
+    }
 
     //retry
     let retry = rd.int('retry', 3, { min: 0 }, 'a non-negative integer')
@@ -259,8 +303,14 @@ function WUiLoginout(site, opt = {}) {
         urlBaseNoPort = urlBaseNoPort.replace(p, '')
     }
 
-    //save, 儲存至window供全域使用
-    window[keyGlobal] = {
+    //check, 同一全域鍵已為其他專案所用者拒絕, 不覆寫其設定
+    let siteUsed = get(window, [keyGlobal, 'site'])
+    if (isestr(siteUsed) &amp;&amp; siteUsed !== site) {
+        throw new Error('invalid opt.keyGlobal: must be a key not used by another site')
+    }
+
+    //conf, 本實例之設定, 各函數一律讀此物件而不經window取用(window內者可能已換成其他實例之設定)
+    let conf = {
         ...params,
         site,
         origin: urlOrigin,
@@ -269,10 +319,32 @@ function WUiLoginout(site, opt = {}) {
         baseNoPort: urlBaseNoPort,
     }
 
+    //save, 儲存至window供全域使用, 與conf為同一物件, 就地改寫者照常採用
+    window[keyGlobal] = conf
+
+    //session
+    let session = getSession(site)
+
 
     //keyToken, localStorage儲存token之鍵, 格式為公開契約(下游直接讀寫)不可改
     let keyToken = (s) => {
         return `${s}:userToken`
+    }
+
+
+    //setToken, 寫入或清除(給空字串)localStorage內之令牌, 為唯一之寫入處; 只由世代未變之登入寫入, 故寫入當下之世代即該登入之世代; 回傳null代表完成, 無法寫入(例如空間不足或瀏覽器停用)者回傳所拋出之值
+    let setToken = (token) => {
+        try {
+            localStorage.setItem(keyToken(site), token) //[localStorage:token]
+        }
+        catch (err) {
+            return err
+        }
+        if (token !== '') {
+            session.epochSaved = session.epoch
+            session.tokenSaved = token
+        }
+        return null
     }
 
 
@@ -337,9 +409,9 @@ function WUiLoginout(site, opt = {}) {
     }
 
 
-    //getValue
+    //getValue, 鍵以字面比對, 含「.」「[」者不視為路徑
     let getValue = (key) => {
-        let value = get(window, `${keyGlobal}.${key}`, '')
+        let value = get(conf, [key], '')
         return value
     }
 
@@ -347,10 +419,10 @@ function WUiLoginout(site, opt = {}) {
     //getUrl, 各佔位之全部出現處皆以字面取代(值內之$&amp;等不展開), token為外部輸入故編碼後才併入網址
     let getUrl = (key) => {
         let token = encodeURIComponent(getToken())
-        let origin = get(window, `${keyGlobal}.origin`, '')
-        let originNoPort = get(window, `${keyGlobal}.originNoPort`, '')
-        let base = get(window, `${keyGlobal}.base`, '')
-        let baseNoPort = get(window, `${keyGlobal}.baseNoPort`, '')
+        let origin = getValue('origin')
+        let originNoPort = getValue('originNoPort')
+        let base = getValue('base')
+        let baseNoPort = getValue('baseNoPort')
         let url = getValue(key)
         if (!isstr(url)) {
             throw new TypeError('invalid url template: must be a string')
@@ -390,6 +462,11 @@ function WUiLoginout(site, opt = {}) {
     //getApi
     let getApi = async(path) => {
 
+        //check
+        if (!isestr(path)) {
+            return Promise.reject('invalid path: must be a non-empty string')
+        }
+
         //urlBase
         let urlBase = getValue('base')
         // console.log('getApi urlBase', urlBase)
@@ -409,7 +486,7 @@ function WUiLoginout(site, opt = {}) {
     let login = async (opt = {}) => {
 
         //rd
-        let rd = getOptReader('w-ui-loginout login', opt)
+        let rd = getOptReader('w-ui-loginout login', opt, { keys: ['afterGetUser', 'afterLogin', 'loginError', 'loginSuccess'] })
 
         //afterGetUser
         let afterGetUser = rd('afterGetUser', null, isfun, 'a function')
@@ -423,20 +500,27 @@ function WUiLoginout(site, opt = {}) {
         //loginSuccess
         let loginSuccess = rd('loginSuccess', null, isfun, 'a function')
 
-        //site
-        let site = getValue('site')
-        // console.log('site', site)
+        //epoch, 本次登入之世代
+        let epoch = nextEpoch(session)
+
+        //doing, 本次登入: token為所用之令牌(取得後才填入), revoked為期間是否已有登出以同一令牌完成
+        let doing = { token: '', revoked: false }
+        session.logins.add(doing)
+
+        //isSuperseded, 本次登入開始後是否另有登入或登出, 或較早開始之登出已登出本次所用之令牌, 有者本次不論成敗皆不得改動令牌
+        let isSuperseded = () => {
+            return session.epoch !== epoch || doing.revoked
+        }
+        let errSuperseded = {
+            text: '登入已被後續之登入或登出取代',
+            msg: 'login superseded',
+        }
 
         async function core() {
             let errTemp = null
 
             //delay, 等待連線動畫展示
             await delay(timeWaitAnimation)
-
-            //check
-            if (!isestr(site)) {
-                throw new Error(`invalid site`)
-            }
 
             //token
             let token = ''
@@ -475,14 +559,16 @@ function WUiLoginout(site, opt = {}) {
             }
             // console.log('token', token)
 
+            //save
+            doing.token = token
+
             //callApi, token為外部輸入故編碼後才併入網址
             let callApi = null
-            let query = `?token=${encodeURIComponent(token)}`
             if (isestr(urlForVerify)) {
-                callApi = getApiCore(`${urlForVerify}${query}`)
+                callApi = getApiCore(addToken(urlForVerify, token))
             }
             else {
-                callApi = getApi(`${apiNameForVerify}${query}`)
+                callApi = getApi(addToken(apiNameForVerify, token))
             }
             let data = await callApi
                 .catch((err) => {
@@ -499,7 +585,8 @@ function WUiLoginout(site, opt = {}) {
             }
 
             //check, 內容為權限提供, 格式用pm2resolve轉, 故提取state進行判斷
-            if (get(data, 'state') === 'error') {
+            let stateVerify = get(data, 'state')
+            if (stateVerify === 'error') {
                 errTemp = {
                     text: '登入時驗證失敗',
                     msg: get(data, 'msg'),
@@ -507,8 +594,8 @@ function WUiLoginout(site, opt = {}) {
                 return Promise.reject(errTemp)
             }
 
-            //user
-            let user = get(data, 'msg')
+            //user, 只認state為success者, 其餘(含沒有state者)皆視為沒有使用者資訊
+            let user = stateVerify === 'success' ? get(data, 'msg') : null
             // console.log('user', user)
 
             //check
@@ -518,6 +605,11 @@ function WUiLoginout(site, opt = {}) {
                     msg: 'invalid user',
                 }
                 return Promise.reject(errTemp)
+            }
+
+            //check, 已被取代者不執行afterGetUser
+            if (isSuperseded()) {
+                return Promise.reject(errSuperseded)
             }
 
             //afterGetUser
@@ -541,19 +633,33 @@ function WUiLoginout(site, opt = {}) {
             .then((res) => {
                 state = true
                 data = res
-
-                //save userToken
-                localStorage.setItem(keyToken(site), res.token) //[localStorage:token]
-
             })
             .catch((err) => {
                 state = false
                 data = toErr(err, '登入時發生例外') //流程中之非預期例外(含afterGetUser拋錯)包成{text,msg}
-
-                //clear userToken
-                localStorage.setItem(keyToken(site), '') //[localStorage:token]
-
             })
+
+        //finish
+        session.logins.delete(doing)
+
+        //save or clear userToken
+        if (isSuperseded()) {
+            state = false
+            data = errSuperseded
+        }
+        else if (state) {
+            let err = setToken(data.token)
+            if (err !== null) { //無法寫入者視為登入失敗, 並清除原有之令牌
+                state = false
+                data = toErr(err, '登入時發生例外')
+                setToken('')
+            }
+        }
+        else {
+            setToken('') //無法清除者仍以原錯誤回報
+        }
+
+        //accdata
         let accdata = {
             state,
             data,
@@ -594,7 +700,7 @@ function WUiLoginout(site, opt = {}) {
     let detect = async (opt = {}) => {
 
         //rd
-        let rd = getOptReader('w-ui-loginout detect', opt)
+        let rd = getOptReader('w-ui-loginout detect', opt, { keys: ['timePeriod', 'timeErrorTolerant', 'procCheckToken', 'procLogout', 'procError', 'procRecover'] })
 
         //timePeriod, 輪循週期(ms)
         let timePeriod = rd.int('timePeriod', 2000, { use: 'timer', min: 1 }, 'an integer from 1 to 2147483647')
@@ -614,10 +720,6 @@ function WUiLoginout(site, opt = {}) {
         //procRecover
         let procRecover = rd('procRecover', null, isfun, 'a function')
 
-        //site
-        let site = getValue('site')
-        // console.log('site', site)
-
         //urlCheckToken
         let urlCheckToken = ''
         try {
@@ -628,7 +730,7 @@ function WUiLoginout(site, opt = {}) {
         }
 
         //check, 未設定checkToken網址即不啟動偵測(與logout之網址檢查對稱), 進行中之偵測不受影響
-        if (!isestr(urlCheckToken)) {
+        if (!isUrl(urlCheckToken)) {
             return Promise.reject({
                 text: '無法取得驗證令牌用設定資訊',
                 msg: 'invalid urlCheckToken',
@@ -659,7 +761,7 @@ function WUiLoginout(site, opt = {}) {
         let waiting = false //該輪正在等檢查令牌之請求
         let replied = false //該輪已得到明確之錯誤回覆(無從得知者以外)
         let interrupted = false //已通知procError而尚未恢復
-        let errLast = null //最近一次請求失敗之錯誤, 得到2xx即清除
+        let errLast = null //最近一次請求失敗之錯誤, 得到2xx即清除; 容許中斷時, 該輪已得到明確之錯誤回覆者維持為該回覆
         let tTick = getTime() //計時器最近一次觸發之時刻
         let visTick = isPageVisible() //計時器最近一次觸發時頁面是否可見
         let nTick = 0 //計時器已觸發之次數
@@ -752,8 +854,11 @@ function WUiLoginout(site, opt = {}) {
                         text: '驗證令牌時遭遇錯誤',
                         msg: err,
                     }
-                    errLast = errTemp
-                    if (!isUnknown(errTemp)) {
+                    let known = !isUnknown(errTemp)
+                    if (known || !replied) {
+                        errLast = errTemp
+                    }
+                    if (known) {
                         replied = true
                     }
                 })
@@ -811,7 +916,7 @@ function WUiLoginout(site, opt = {}) {
             waiting = true
             let res = await checkToken()
                 .catch((err) => {
-                    errTemp = err
+                    errTemp = replied &amp;&amp; timeErrorTolerant > 0 ? errLast : err //容許中斷時, 該輪已得到明確之錯誤回覆者以該回覆通知
                 })
             waiting = false
 
@@ -931,11 +1036,34 @@ function WUiLoginout(site, opt = {}) {
     }
 
 
+    //requesting, 尚未完成之登出請求{url,pm}
+    let requesting = null
+
+
+    //requestLogout, 送出登出請求, 同一網址之請求尚未完成者共用之, 不重複送出
+    let requestLogout = (url) => {
+        if (requesting === null || requesting.url !== url) {
+            let o = {
+                url,
+                pm: httpGet(url),
+            }
+            let done = () => {
+                if (requesting === o) {
+                    requesting = null
+                }
+            }
+            o.pm.then(done, done)
+            requesting = o
+        }
+        return requesting.pm
+    }
+
+
     //logout
     let logout = async (opt = {}) => {
 
         //rd
-        let rd = getOptReader('w-ui-loginout logout', opt)
+        let rd = getOptReader('w-ui-loginout logout', opt, { keys: ['procLogout', 'afterLogout', 'logoutError', 'logoutSuccess'] })
 
         //procLogout
         let procLogout = rd('procLogout', null, isfun, 'a function')
@@ -949,18 +1077,20 @@ function WUiLoginout(site, opt = {}) {
         //logoutSuccess
         let logoutSuccess = rd('logoutSuccess', null, isfun, 'a function')
 
-        //site
-        let site = getValue('site')
-        // console.log('site', site)
+        //epoch, 本次登出之世代, 自此尚未完成之登入皆不生效
+        let epoch = nextEpoch(session)
 
         //stopDetect, 登出即停止進行中之偵測(於發請求前, 不論登出成敗)
         stopDetect()
+
+        //token, 所登出之令牌
+        let token = null
 
         async function core() {
             let errTemp = null
 
             //token
-            let token = getToken()
+            token = getToken()
 
             //check
             if (!isestr(token)) {
@@ -973,7 +1103,7 @@ function WUiLoginout(site, opt = {}) {
 
             //urlLogOut
             let urlLogOut = getUrl('logOut')
-            if (!isestr(urlLogOut)) {
+            if (!isUrl(urlLogOut)) {
                 errTemp = {
                     text: '無法取得登出用設定資訊',
                     msg: 'invalid urlLogOut',
@@ -981,8 +1111,8 @@ function WUiLoginout(site, opt = {}) {
                 return Promise.reject(errTemp)
             }
 
-            //httpGet
-            let res = await httpGet(urlLogOut)
+            //requestLogout
+            let res = await requestLogout(urlLogOut)
                 .catch((err) => {
                     // console.log('urlLogOut catch', err)
                     errTemp = {
@@ -1034,13 +1164,28 @@ function WUiLoginout(site, opt = {}) {
                 data = toErr(err, '登出時發生例外') //流程中之非預期例外(含procLogout拋錯)包成{text,msg}
 
             })
+
+        //revoke, 尚未完成之登入中以所登出之令牌登入者不生效; 以其他令牌登入者不受影響, 其完成時自行寫入
+        session.logins.forEach((v) => {
+            if (isestr(token) &amp;&amp; v.token === token) {
+                v.revoked = true
+            }
+        })
+
+        //clear userToken, 登出期間已另以其他令牌登入成功者不清除
+        if (session.epochSaved &lt; epoch || session.tokenSaved === token) {
+            let err = setToken('')
+            if (state &amp;&amp; err !== null) { //無法清除者視為登出失敗, 原已失敗者保留原錯誤
+                state = false
+                data = toErr(err, '登出時發生例外')
+            }
+        }
+
+        //accdata
         let accdata = {
             state,
             data,
         }
-
-        //clear userToken
-        localStorage.setItem(keyToken(site), '') //[localStorage:token]
 
         //afterLogout
         if (isfun(afterLogout)) {
@@ -1105,7 +1250,7 @@ export default WUiLoginout
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 13:27:20 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 23:03:50 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
