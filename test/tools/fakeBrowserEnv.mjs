@@ -18,6 +18,7 @@ let setImmediateReal = setImmediate
  * 時間由advance與sleep推進, 不等待真實時間: performance.now為自有之虛擬時刻, setTimeout與setInterval為node:test之mock.timers;
  * fetch不連線, 每次請求依reply決定結果: 'ok'(200)、3位數之狀態碼數字、'neterr'(拒絕)、'hang'(懸置, 由回傳之請求記錄之settle決定結果)、
  * 物件{status,body,cut}(status預設200, body為字串或可序列化之值, cut為true代表已收到狀態碼而讀取本文時中斷); reply亦可為函數(req,次序)=>結果
+ * reply給了上列以外之結果(例如函數對未列出之網址回傳undefined)者為未預期之請求, 該次請求以網路錯誤結束, 並於restore時拋錯使該案失敗, 不以預設之成功帶過
  * 使用後須呼叫restore還原全域
  *
  * @param {Object} [opt={}] 輸入設定物件
@@ -35,9 +36,18 @@ function fakeBrowserEnv(opt = {}) {
     let intervals = [] //曾建立之輪詢計時器{ms,active}
     let rejections = [] //未處理之rejection之原因
     let reply = 'ok'
+    let unexpected = [] //未預期之請求之網址
+
+    //isReply, 是否為可用之結果
+    let isReply = (r) => {
+        return ['ok', 'neterr', 'hang'].includes(r) || (Number.isInteger(r) && r >= 100 && r <= 599) || (typeof r === 'object' && r !== null)
+    }
 
     //respond, 依結果產生回應
     let respond = (r) => {
+        if (!isReply(r) || r === 'hang') {
+            throw new Error(`invalid reply: ${String(r)}`)
+        }
         if (r === 'neterr') {
             return Promise.reject(new TypeError('Failed to fetch'))
         }
@@ -62,6 +72,10 @@ function fakeBrowserEnv(opt = {}) {
         let req = { url, t: now, reply }
         reqs.push(req)
         let r = typeof reply === 'function' ? reply(req, reqs.length) : reply
+        if (!isReply(r)) {
+            unexpected.push(url)
+            return Promise.reject(new TypeError('Failed to fetch'))
+        }
         if (r === 'hang' || reqs.length > REQ_MAX) {
             return new Promise((resolve, reject) => {
                 req.settle = (v) => {
@@ -117,9 +131,10 @@ function fakeBrowserEnv(opt = {}) {
         return id
     }
     globalThis.clearInterval = (id) => {
-        if (ids.has(id)) {
-            ids.get(id).active = false
+        if (!ids.has(id)) {
+            return //非本環境所建者略過(同瀏覽器): 前一案留下之偵測於本案登出時亦被停止, 交給假時鐘者會誤刪本案之計時器
         }
+        ids.get(id).active = false
         clearIntervalMock(id)
     }
 
@@ -175,6 +190,9 @@ function fakeBrowserEnv(opt = {}) {
             else {
                 Object.defineProperty(globalThis, key, desc)
             }
+        }
+        if (unexpected.length > 0) {
+            throw new Error(`unexpected request: ${unexpected.join(', ')}`)
         }
     }
 

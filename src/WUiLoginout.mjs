@@ -30,10 +30,10 @@ let SUSPEND_MARGIN_VISIBLE = 5 * 1000
 let sessions = new Map()
 
 
-//getSession, 取專案之登入狀態{epoch,epochSaved,tokenSaved,logins}: epoch為世代, 每次登入開始與登出開始皆遞增, 登入完成時世代已不同者即不得改動令牌; epochSaved與tokenSaved為最近一次寫入令牌之登入之世代與該令牌; logins為尚未完成之登入{token,revoked}, 供登出完成時標記以所登出之令牌登入者
+//getSession, 取專案之登入狀態{epoch,epochSaved,tokenSaved,logins,detects}: epoch為世代, 每次登入開始與登出開始皆遞增, 登入完成時世代已不同者即不得改動令牌; epochSaved與tokenSaved為最近一次寫入令牌之登入之世代與該令牌(令牌清除後為空字串); logins為尚未完成之登入{token,tokenLs,tokensOut}, 供登出完成時記下所登出之令牌; detects為各實例(以其conf為鍵)進行中之偵測, 供任一實例登出時全部停止
 function getSession(site) {
     if (!sessions.has(site)) {
-        sessions.set(site, { epoch: 0, epochSaved: 0, tokenSaved: '', logins: new Set() })
+        sessions.set(site, { epoch: 0, epochSaved: 0, tokenSaved: '', logins: new Set(), detects: new Map() })
     }
     return sessions.get(site)
 }
@@ -100,12 +100,13 @@ function notify(fun, ...args) {
  * login之連線錯誤為字串(例'Error: Request failed with status code 500')；logout、detect之連線錯誤為Error物件(非2xx時帶status與response)；
  * 流程中之非預期例外為原拋出值(text為'登入時發生例外'、'登出時發生例外'、'驗證令牌時發生例外')；其餘為字串代碼、伺服器回傳之msg或回應物件
  *
- * login之驗證結果只認state為success且msg為有內容之物件(即使用者物件)；state為error者以其msg為錯誤內容，其餘一律視為無法取得使用者資訊
+ * login之驗證結果只認state為success且msg為有內容之物件(即使用者物件)；state為error者為登入時驗證失敗並以其msg為錯誤內容，其餘一律為登入時無法取得使用者資訊
  *
  * login與logout先後呼叫時以後呼叫者為準(只於同一頁面內判定，不含其他分頁):
- * login完成前又呼叫login、logout，或較早呼叫而尚未完成之logout於其間登出了同一令牌者，該次login不論成敗皆不生效，不寫入亦不清除令牌，結果為{text:'登入已被後續之登入或登出取代',msg:'login superseded'}，照常呼叫afterLogin與loginError；
+ * login完成前又呼叫login、logout，或較早呼叫而尚未完成之logout於其間登出了同一令牌者，該次login不論成敗皆不生效，不寫入亦不清除令牌，結果為{text:'登入已被後續之登入或登出取代',msg:'login superseded'}，照常呼叫afterLogin與loginError；登入尚在等待連線動畫(timeWaitAnimation)時該logout已完成者亦同，此時localStorage內之令牌雖已由該logout清除，login仍以清除前者計；
  * logout完成時清除令牌，惟登出期間已另以其他令牌登入成功者不清除；前一次logout之請求尚未完成而再次呼叫者，同一網址不重複送出請求，各次之回呼照常呼叫；
- * 無法寫入localStorage時login視為失敗，無法清除時logout視為失敗
+ * 無法寫入localStorage時login視為失敗，無法清除時logout視為失敗；
+ * 任一實例之logout皆停止同一專案(site)全部實例進行中之偵測，不論登出成敗，其detect不再呼叫任何回呼，之後可重新呼叫detect
  *
  * 各實例以自己建構時之設定為準；同一頁面使用多個專案(site)時須各給不同之keyGlobal，已為其他專案所用者拋錯'invalid opt.keyGlobal: must be a key not used by another site'
  *
@@ -143,7 +144,7 @@ function notify(fun, ...args) {
  * @param {String} [opt.apiNameForVerify='getUserByToken'] 輸入apiName子目錄下，須呼叫傳入token取得使用者物件之api名稱字串，須為非空字串，給了而無效時拋錯，預設'getUserByToken'
  * @param {String} [opt.urlForVerify=''] 輸入指定api網址字串，呼叫傳入token取得使用者物件，若給非空字串則會取消使用apiNameForVerify之功能，令牌以查詢參數token併入，網址可已含查詢字串，給''代表不指定，給了而非字串或為純空白時拋錯，預設''
  * @param {Integer} [opt.retry=3] 輸入detect檢查令牌失敗時之重試次數整數，0至9007199254740991，預設為3
- * @returns {Object} 回傳輔助函數物件，可使用'parseUrl'、'getTokenFromUrl'、'getToken'、'getValue'、'getUrl'、'getApi'、'login'、'detect'、'logout'；getValue(key)之鍵以字面比對，不解析路徑；getApi(path)之path須為非空字串，否則以字串'invalid path: must be a non-empty string' reject；detect啟動成功時回傳停止偵測函數，未設定params.checkToken時reject{text,msg}；同一實例重複呼叫detect會取代進行中之偵測，logout會停止進行中之偵測；logout之procLogout與detect之procCheckToken收到之回應為{data,status,statusText,headers}
+ * @returns {Object} 回傳輔助函數物件，可使用'parseUrl'、'getTokenFromUrl'、'getToken'、'getValue'、'getUrl'、'getApi'、'login'、'detect'、'logout'；getValue(key)之鍵以字面比對，不解析路徑；getApi(path)之path須為非空字串，否則以字串'invalid path: must be a non-empty string' reject；detect啟動成功時回傳停止偵測函數，未設定params.checkToken時reject{text,msg}；同一實例重複呼叫detect會取代該實例進行中之偵測，任一實例之logout皆停止同一專案全部實例進行中之偵測；logout之procLogout與detect之procCheckToken收到之回應為{data,status,statusText,headers}
  * @example
  * import wui from 'w-ui-loginout/src/WUiLoginout.mjs'
  *
@@ -293,22 +294,31 @@ function WUiLoginout(site, opt = {}) {
         catch (err) {
             return err
         }
+        session.tokenSaved = token //清除時一併清掉, 不於記憶體留下已登出之令牌
         if (token !== '') {
             session.epochSaved = session.epoch
-            session.tokenSaved = token
         }
         return null
     }
 
 
-    //detecting, 進行中之偵測, 同一實例同時只有一個, 重複呼叫detect時取代、logout時停止
-    let detecting = null
-
-
-    //stopDetect, 停止進行中之偵測
-    let stopDetect = () => {
-        if (detecting !== null) {
-            detecting.stop()
+    //keepTokenLs, 登出清除localStorage內之令牌前, 替尚未取得令牌之登入留下該令牌, 使其結果與清除前已取得者相同
+    let keepTokenLs = () => {
+        let logins = Array.from(session.logins).filter((v) => v.token === '')
+        if (logins.length === 0) {
+            return
+        }
+        let token = ''
+        try {
+            token = localStorage.getItem(keyToken(site)) //[localStorage:token]
+        }
+        catch (err) {
+            return //無法讀取者該登入自行讀取時亦得同一錯誤
+        }
+        if (isestr(token)) { //已由前一次登出清除者, 保留該次所留下者
+            logins.forEach((v) => {
+                v.tokenLs = token
+            })
         }
     }
 
@@ -456,13 +466,13 @@ function WUiLoginout(site, opt = {}) {
         //epoch, 本次登入之世代
         let epoch = nextEpoch(session)
 
-        //doing, 本次登入: token為所用之令牌(取得後才填入), revoked為期間是否已有登出以同一令牌完成
-        let doing = { token: '', revoked: false }
+        //doing, 本次登入: token為所用之令牌(等待連線動畫後才取得並填入), tokenLs為取得前由登出自localStorage清除之令牌, tokensOut為期間各登出所登出之令牌
+        let doing = { token: '', tokenLs: '', tokensOut: new Set() }
         session.logins.add(doing)
 
-        //isSuperseded, 本次登入開始後是否另有登入或登出, 或較早開始之登出已登出本次所用之令牌, 有者本次不論成敗皆不得改動令牌
+        //isSuperseded, 本次登入開始後是否另有登入或登出, 或較早開始之登出已登出本次所用之令牌(不論其完成於本次取得令牌之前或之後), 有者本次不論成敗皆不得改動令牌
         let isSuperseded = () => {
-            return session.epoch !== epoch || doing.revoked
+            return session.epoch !== epoch || doing.tokensOut.has(doing.token)
         }
         let errSuperseded = {
             text: '登入已被後續之登入或登出取代',
@@ -484,6 +494,9 @@ function WUiLoginout(site, opt = {}) {
             if (!isestr(token)) {
                 token = localStorage.getItem(keyToken(site)) //[localStorage:token]
                 // console.log('localStorage.getItem', token)
+            }
+            if (!isestr(token)) {
+                token = doing.tokenLs //等待期間已由較早開始之登出清除者, 視同清除前已取得
             }
 
             //check
@@ -690,8 +703,10 @@ function WUiLoginout(site, opt = {}) {
             })
         }
 
-        //stopDetect, 同一實例同時只有一個偵測, 新呼叫取代進行中之偵測
-        stopDetect()
+        //stop, 同一實例同時只有一個偵測, 新呼叫取代本實例進行中之偵測
+        if (session.detects.has(conf)) {
+            session.detects.get(conf).stop()
+        }
 
         //poller, 本次偵測, stop可重複呼叫, 停止後不再發出新請求, 進行中之一輪完成時亦不再呼叫回呼
         let poller = {
@@ -701,11 +716,11 @@ function WUiLoginout(site, opt = {}) {
         poller.stop = () => {
             poller.stopped = true
             clearInterval(poller.timer)
-            if (detecting === poller) {
-                detecting = null
+            if (session.detects.get(conf) === poller) {
+                session.detects.delete(conf)
             }
         }
-        detecting = poller
+        session.detects.set(conf, poller)
 
         //getTime, 單調時鐘(ms), 不受系統校時影響
         let getTime = getTimeHp()
@@ -1033,8 +1048,10 @@ function WUiLoginout(site, opt = {}) {
         //epoch, 本次登出之世代, 自此尚未完成之登入皆不生效
         let epoch = nextEpoch(session)
 
-        //stopDetect, 登出即停止進行中之偵測(於發請求前, 不論登出成敗)
-        stopDetect()
+        //stop, 登出即停止同一專案全部實例進行中之偵測(於發請求前, 不論登出成敗)
+        session.detects.forEach((v) => {
+            v.stop()
+        })
 
         //token, 所登出之令牌
         let token = null
@@ -1118,15 +1135,16 @@ function WUiLoginout(site, opt = {}) {
 
             })
 
-        //revoke, 尚未完成之登入中以所登出之令牌登入者不生效; 以其他令牌登入者不受影響, 其完成時自行寫入
-        session.logins.forEach((v) => {
-            if (isestr(token) && v.token === token) {
-                v.revoked = true
-            }
-        })
+        //tokensOut, 尚未完成之登入皆記下所登出之令牌, 以同一令牌登入者不生效(尚未取得令牌者於取得後比對); 以其他令牌登入者不受影響, 其完成時自行寫入
+        if (isestr(token)) {
+            session.logins.forEach((v) => {
+                v.tokensOut.add(token)
+            })
+        }
 
         //clear userToken, 登出期間已另以其他令牌登入成功者不清除
         if (session.epochSaved < epoch || session.tokenSaved === token) {
+            keepTokenLs()
             let err = setToken('')
             if (state && err !== null) { //無法清除者視為登出失敗, 原已失敗者保留原錯誤
                 state = false

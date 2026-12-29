@@ -7,7 +7,9 @@
 <body>
     <!-- 模擬使用端: 只載入建出之UMD(等同README之UMD用法), 載入即呼叫login, 回呼內容逐行寫入#ev供測試讀取 -->
     <div id="state">loading</div>
+    <button id="btnLogin">登入</button>
     <button id="btnLogout">登出</button>
+    <button id="btnLogoutOther">以另一實例登出</button>
     <button id="btnDetect">開始偵測</button>
     <button id="btnStopDetect">停止偵測</button>
     <button id="btnStopFirst">停止第一次偵測</button>
@@ -157,8 +159,8 @@
                     })
             }
 
-            function doLogout() {
-                ll.logout(logoutOpt)
+            function doLogout(inst) {
+                inst.logout(logoutOpt)
                     .then(function(r) {
                         ev('logout.return', r)
                         elState.textContent = 'logout:' + (r.state ? 'success' : 'error')
@@ -169,7 +171,24 @@
                     })
             }
 
-            document.getElementById('btnLogout').addEventListener('click', doLogout)
+            function doLogin() {
+                ev('login2.call')
+                ll.login(loginOpt)
+                    .then(function(r) {
+                        ev('login2.return', r)
+                    })
+                    .catch(function(e) {
+                        ev('login2.reject', e)
+                    })
+            }
+
+            document.getElementById('btnLogin').addEventListener('click', doLogin)
+            document.getElementById('btnLogout').addEventListener('click', function() {
+                doLogout(ll)
+            })
+            document.getElementById('btnLogoutOther').addEventListener('click', function() {
+                doLogout(W(cfg.site || 'probe', cfg.wopt || {})) //同一專案另建一個實例, 例如登出鈕為另一個元件
+            })
             document.getElementById('btnDetect').addEventListener('click', doDetect)
             document.getElementById('btnStopDetect').addEventListener('click', function() {
                 var s = stops[stops.length - 1]

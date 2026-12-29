@@ -49,7 +49,7 @@ describe('unit-docs', function() {
         assert.ok(!src.includes('@param {String} [opt.params={}]'))
         assert.ok(src.includes('[opt.retry=3] 輸入detect檢查令牌失敗時之重試次數'))
         assert.ok(src.includes('detect啟動成功時回傳停止偵測函數'))
-        assert.ok(src.includes('logout會停止進行中之偵測'))
+        assert.ok(src.includes('任一實例之logout皆停止同一專案全部實例進行中之偵測'))
         assert.ok(src.includes('login、logout、detect之錯誤物件一律為{text,msg}'))
         assert.ok(src.includes('回呼拋錯之處置'))
     })
@@ -125,6 +125,29 @@ describe('unit-docs', function() {
         for (let k of ['login superseded', '登入已被後續之登入或登出取代', 'invalid opt.keyGlobal: must be a key not used by another site', '只認state為success']) {
             assert.ok(src.includes(k) && src.indexOf(k) > 0, k)
         }
+    })
+
+    it('DC10 驗證結果之說明: README與JSDoc皆載明state為error者以驗證失敗回報並帶伺服器之msg, 其餘非success者為無法取得使用者資訊', function() {
+        let li = readme.split('\n').find((v) => v.startsWith('- **驗證端點須回 `state` 為 `success`**'))
+        for (let k of ['`state` 為 `error` 者仍為「登入時驗證失敗」', '伺服器之 `msg`', '「登入時無法取得使用者資訊」']) {
+            assert.ok(li.includes(k), k)
+        }
+        let doc = src.split('\n').find((v) => v.includes('login之驗證結果只認state為success'))
+        for (let k of ['state為error者為登入時驗證失敗並以其msg為錯誤內容', '登入時無法取得使用者資訊']) {
+            assert.ok(doc.includes(k), k)
+        }
+    })
+
+    it('DC11 登出停止同一專案全部實例之偵測、登入等待期間之登出: README與JSDoc一致, 並列入晚於1.0.112之變更', function() {
+        let i = readme.indexOf('晚於 1.0.112 之版本')
+        assert.ok(i > readme.indexOf('## Breaking changes'))
+        let sec = readme.slice(i, readme.indexOf('晚於 1.0.111 之版本'))
+        for (let k of ['全部實例', '「令牌已清除」', '`timeWaitAnimation`', '同一權杖', 'login superseded']) {
+            assert.ok(sec.includes(k), k)
+        }
+        assert.ok(readme.slice(0, readme.indexOf('## Breaking changes')).includes('任一實例之 `logout` 皆停止該專案全部實例進行中之偵測'))
+        assert.ok(src.includes('任一實例之logout皆停止同一專案(site)全部實例進行中之偵測'))
+        assert.ok(!src.includes('logout會停止進行中之偵測'))
     })
 
 })

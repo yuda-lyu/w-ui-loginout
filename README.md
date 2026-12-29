@@ -173,9 +173,10 @@ document.querySelector('#btnLogout').addEventListener('click', () => {
 
 ### 先後呼叫與多個專案
 
-- **後呼叫者為準**:`login` 完成前又呼叫 `login` 或 `logout`,或較早呼叫而尚未完成之 `logout` 於其間登出了同一權杖者,該次 `login` 不論成敗皆不生效,不改動權杖,並以 `{ text: '登入已被後續之登入或登出取代', msg: 'login superseded' }` 呼叫 `afterLogin` 與 `loginError`。以 `loginError` 轉址或顯示錯誤者,可由 `msg` 略過這種情形。先後只於同一頁面內判定,不含其他分頁。
+- **後呼叫者為準**:`login` 完成前又呼叫 `login` 或 `logout`,或較早呼叫而尚未完成之 `logout` 於其間登出了同一權杖者,該次 `login` 不論成敗皆不生效,不改動權杖,並以 `{ text: '登入已被後續之登入或登出取代', msg: 'login superseded' }` 呼叫 `afterLogin` 與 `loginError`。以 `loginError` 轉址或顯示錯誤者,可由 `msg` 略過這種情形。登入尚在等待 `timeWaitAnimation` 時該 `logout` 已完成者亦同;以另一權杖登入者不受該 `logout` 影響。先後只於同一頁面內判定,不含其他分頁。
 - **連續登出**:前一次登出之請求尚未完成而再次呼叫 `logout` 者,共用該請求,各次之回呼照常呼叫。
-- **多個專案**:同一頁面使用多個專案名稱(第 1 引數)時,須各給不同之 `keyGlobal`。各實例以自己建構時之設定為準。
+- **登出與偵測**:同一專案建立多個實例時,任一實例之 `logout` 皆停止該專案全部實例進行中之偵測,不論登出成敗,各偵測不再呼叫任何回呼;之後可重新呼叫 `detect`。
+- **多個專案**:同一頁面使用多個專案名稱(第 1 引數)時,須各給不同之 `keyGlobal`。各實例以自己建構時之設定為準。專案名稱須為固定之少數幾個,每個用過之名稱會保留一筆狀態至頁面關閉。
 
 ### 容許短暫中斷
 
@@ -225,10 +226,15 @@ ll.detect({
 
 ## Breaking changes
 
+晚於 1.0.112 之版本:
+
+- **任一實例登出即停止同一專案全部實例之偵測**:原只停止呼叫 `logout` 之實例自己之偵測,同一專案之其他實例仍繼續檢查,並於登出後另以「令牌已清除」呼叫其 `procLogout`。改為全部停止,其 `procLogout` 不再被呼叫。以其他實例之 `procLogout` 得知使用者已登出者,須改用 `logout` 之 `afterLogout` 或 `logoutSuccess`;登出後仍要偵測者須重新呼叫 `detect`。
+- **登入於等待 `timeWaitAnimation` 期間,較早呼叫之登出先完成者,結果改為與其他完成先後相同**:以所登出之同一權杖登入者,原會再次登入並寫回該權杖(權杖來自網址),或以「登入時無效令牌」失敗(來自 localStorage;開發模式則改以 `defToken` 登入),改為一律不生效,以 `msg` 為 `login superseded` 之錯誤呼叫 `afterLogin` 與 `loginError`。以 localStorage 內之另一權杖登入者,原會因該登出清除權杖而失敗,改為照常登入。已依 `msg` 略過 `login superseded` 之使用端不必修改。
+
 晚於 1.0.111 之版本:
 
 - **登入完成前又呼叫 `login`、`logout` 者,該次登入不生效**:原先後完成者皆會改動權杖,登出後才完成之登入會再次寫入權杖。改為先前之登入以 `{ text: '登入已被後續之登入或登出取代', msg: 'login superseded' }` 呼叫 `afterLogin` 與 `loginError`,不呼叫 `loginSuccess`。於 `loginError` 轉址而可能重複呼叫 `login` 之使用端,須先排除 `msg` 為 `login superseded` 者。
-- **驗證端點須回 `state` 為 `success`**:`login` 原只把 `state` 為 `error` 者視為失敗;改為只有 `state` 為 `success` 且 `msg` 為使用者物件者成功,沒有 `state` 或為其他值者一律為「登入時無法取得使用者資訊」。未回傳 `state` 之伺服器須補上。
+- **驗證端點須回 `state` 為 `success`**:`login` 原只把 `state` 為 `error` 者視為失敗;改為只有 `state` 為 `success` 且 `msg` 為使用者物件者成功。`state` 為 `error` 者仍為「登入時驗證失敗」,並帶伺服器之 `msg`;沒有 `state`、為其他值或 `msg` 不是使用者物件者,一律為「登入時無法取得使用者資訊」。未回傳 `state` 之伺服器須補上。
 - **同一 `keyGlobal` 不可由不同專案共用**:原後建立者覆寫先建立者之設定;改為建構時拋錯 `invalid opt.keyGlobal: must be a key not used by another site`。同一頁面使用多個專案者,須各給不同之 `keyGlobal`。
 - **各實例以自己建構時之設定為準**:原每次皆讀 `window` 內之參數物件。就地改寫該物件之網址(例如 `window.___params___.logOut = …`)仍有效;把整個物件換掉、改寫其 `site`,或同一專案重複建立時,先建立之實例不再受影響,須改用新建立之實例。
 - **`getValue` 之鍵以字面比對**:原把 `.`、`[` 視為路徑;改為 `params` 之鍵含這些字元者可直接取得,而 `getValue('a.b')` 不再取巢狀之值,須改寫為 `getValue('a').b`。`keyGlobal` 亦可含這些字元。

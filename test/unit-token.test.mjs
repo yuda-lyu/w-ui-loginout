@@ -1,9 +1,10 @@
 import assert from 'assert/strict'
+import { spawnSync } from 'child_process'
 import { fakeBrowserEnv, loadSrc } from './tools/fakeBrowserEnv.mjs'
 
 
 //unit-token: 令牌之寫入與清除(先後呼叫、寫入失敗、連續登出、驗證結果之判定)與多實例, 以替身環境驗證, 不連線
-//斷言對應規則帳本(sgud/rule/rulebook.md)之R6、R10、R22、R23、R24、R25
+//斷言對應規則帳本(sgud/rule/rulebook.md)之R6、R10、R12、R22、R23、R24、R25
 describe('unit-token', function() {
 
     let KEY = 'app:userToken'
@@ -407,6 +408,17 @@ describe('unit-token', function() {
         }
     })
 
+    it('TK10 登出成功後, 已登出之令牌不留在記憶體', function() {
+        this.timeout(60000)
+        let r = spawnSync(process.execPath, ['--expose-gc', './test/tools/heapToken.mjs'], { windowsHide: true, encoding: 'utf8', timeout: 50000 })
+        assert.equal(r.status, 0, `${r.stdout}${r.stderr}`)
+        let o = JSON.parse(r.stdout)
+        assert.equal(o.login, true)
+        assert.equal(o.logout, true)
+        assert.ok(o.before > 0) //登出前確實查得到, 證明查法有效
+        assert.equal(o.after, 0)
+    })
+
     it('MI1 同一keyGlobal而專案不同者: 建構時拋錯, 訊息不含兩者之名稱, 既有實例與全域參數不變', async function() {
         for (let keyGlobal of [undefined, '__kg__', 'a.b']) {
             let k = keyGlobal || '___params___'
@@ -487,6 +499,108 @@ describe('unit-token', function() {
             wui('app', { params })
             assert.equal(window.___params___.site, 'app')
         }
+    })
+
+    //detect, 啟動偵測並記錄回呼, 回傳{stop,evs}
+    let detect = async (ll) => {
+        let r = mkEvs(['procCheckToken', 'procLogout', 'procError', 'procRecover'])
+        r.stop = await ll.detect({ timePeriod: 1000, timeErrorTolerant: 30000, ...r.opt })
+        return r
+    }
+
+    //checksOf, 取某令牌之檢查請求數
+    let checksOf = (token) => env.reqs.filter((v) => v.url === `http://127.0.0.1/checkToken?token=${token}`).length
+
+    it('MI6 任一實例登出: 同一專案全部實例之偵測於送出登出請求前停止, 不再檢查亦不呼叫任何回呼, 不論登出成敗; 他專案不受影響', async function() {
+        for (let checkReply of ['ok', 'hang']) { //hang: 登出時各實例皆有進行中之一輪
+            for (let [name, logoutReply, optOther, want] of [
+                ['另一實例登出成功', 'ok', { params }, true],
+                ['另一實例登出失敗', 500, { params }, false],
+                ['另一實例未設定登出網址', null, {}, false],
+                ['偵測中之實例登出', 'ok', null, true],
+            ]) {
+                let tag = `${name} ${checkReply}`
+                open({ [KEY]: 'tk', 'app3:userToken': 'tk3' })
+                env.setReply((req) => {
+                    let u = new URL(req.url)
+                    if (u.pathname === '/logout') {
+                        return 'hang'
+                    }
+                    if (u.pathname === '/checkToken') {
+                        return u.searchParams.get('token') === 'tk3' ? 'ok' : checkReply
+                    }
+                    return undefined
+                })
+                let l1 = wui('app', { params })
+                let l2 = wui('app', { params })
+                let l3 = wui('app3', { params, keyGlobal: '__k3__' })
+                let ds = [await detect(l1), await detect(l2), await detect(l3)]
+                assert.equal(env.activeCount(), 3, tag)
+                await env.advance(1000)
+                assert.equal(checksOf('tk'), 2, tag)
+                let ns = ds.map((v) => v.evs.length)
+
+                let b = await logout(optOther === null ? l1 : wui('app', optOther))
+                assert.equal(env.activeCount(), 1, tag) //登出請求送出而未完成時, 同專案者皆已停止
+                let reqs = [...env.reqs]
+                if (logoutReply !== null) {
+                    reqs.at(-1).settle(logoutReply)
+                }
+                assert.equal((await b.pm).state, want, tag)
+                assert.equal(env.ls.get(KEY), '', tag)
+                for (let req of reqs.filter((v) => checkReply === 'hang' && v.url.endsWith('checkToken?token=tk'))) {
+                    req.settle(401) //進行中之一輪於登出後才完成
+                }
+                await env.advance(5000)
+                assert.equal(checksOf('tk'), 2, tag)
+                assert.deepEqual([ds[0], ds[1]].map((v) => v.evs.length), ns.slice(0, 2), tag)
+
+                //他專案照常偵測, 自始至終無中斷與登出之通知
+                assert.equal(checksOf('tk3'), 6, tag)
+                assert.deepEqual(ds[2].names(), Array(6).fill('procCheckToken'), tag)
+            }
+        }
+    })
+
+    it('MI7 各實例各有一個偵測: 重複呼叫只取代自己者, 停止函數只停止該次者; 登出後可重新偵測', async function() {
+        open()
+        env.setReply((req) => ['/checkToken', '/logout'].includes(new URL(req.url).pathname) ? 'ok' : undefined)
+        let l1 = wui('app', { params })
+        let l2 = wui('app', { params })
+        let d1 = await detect(l1)
+        let d2 = await detect(l2)
+        let d1b = await detect(l1) //取代l1者, l2者照常
+        assert.equal(env.activeCount(), 2)
+        d1.stop() //已被取代者之停止函數不影響其後者
+        assert.equal(env.activeCount(), 2)
+        await env.advance(1000)
+        assert.deepEqual([d1, d2, d1b].map((v) => v.evs.length), [0, 1, 1])
+        d1b.stop()
+        d1b.stop()
+        assert.equal(env.activeCount(), 1)
+
+        //登出後重新偵測: 照常檢查; 登出前各次之停止函數不影響之, 另一實例再次登出則停止
+        assert.equal((await (await logout(l1)).pm).state, true)
+        assert.equal(env.activeCount(), 0)
+        env.ls.set(KEY, 'tk')
+        let d3 = await detect(l2)
+        d2.stop()
+        d1b.stop()
+        assert.equal(env.activeCount(), 1)
+        await env.advance(2000)
+        assert.deepEqual(d3.names(), ['procCheckToken', 'procCheckToken'])
+        assert.equal(d2.evs.length, 1)
+        await (await logout(l1)).pm
+        assert.equal(env.activeCount(), 0)
+        await env.advance(2000)
+        assert.equal(d3.evs.length, 2)
+    })
+
+    it('MI8 偵測停止後(停止函數、登出), 該次之回呼不留在記憶體', function() {
+        this.timeout(60000)
+        let r = spawnSync(process.execPath, ['--expose-gc', './test/tools/heapDetect.mjs'], { windowsHide: true, encoding: 'utf8', timeout: 50000 })
+        assert.equal(r.status, 0, `${r.stdout}${r.stderr}`)
+        assert.deepEqual(JSON.parse(r.stdout), { stop: [true, false], logout: [true, false] }) //停止前確實留著, 證明查法有效
     })
 
 })
