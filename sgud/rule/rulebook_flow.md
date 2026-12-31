@@ -84,10 +84,10 @@
 
 ## R21 網址佔位以字面全部取代,令牌編碼後才併入網址(2026-12-25)
 
-- **規則**:`getUrl` 之 `{token}`、`{origin}`、`{originNoPort}`、`{base}`、`{baseNoPort}` 皆以 wsemi `replace` 取代全部出現處,值內之 `$&` 等不展開;令牌併入網址之站點一律以 `encodeURIComponent` 編碼.範本非字串者拋 TypeError(R10 包裝之依據).
+- **規則**:`getUrl` 之 `{token}`、`{origin}`、`{originNoPort}`、`{base}`、`{baseNoPort}` 皆以 wsemi `replace` 取代全部出現處,值內之 `$&` 等不展開;令牌併入網址之站點一律以 `encodeURIComponent` 編碼.範本非字串者拋 TypeError(R10 包裝之依據).`{base}`、`{baseNoPort}` 為目前頁面所在資料夾之網址:路徑末段不以 `/` 結尾者視為檔名而去除(同頁面內之相對連結),使以 `/index.html` 開頁者與以 `/` 開頁者之 API 網址相同(2026-12-31).
 - **站點全集**(令牌併入網址):`getUrl`(detect 與 logout 之網址由此取得)、`addToken()`(login 之 `urlForVerify` 與 `apiNameForVerify` 共用;網址已含 `?` 者以 `&` 接上),共 2 處(`Grep "encodeURIComponent\(" src`).
 - **相容**:只含英數字與 `-`、`_`、`.`、`~` 之令牌編碼前後相同,不受影響;含 `+`、`%`、`&`、`#` 等字元者,伺服器由收到被改變或截斷之值改為收到原令牌;使用端若已自行先編碼者須移除,否則會編碼兩次.
-- **測試**:`test/unit-options.test.mjs` O5–O9、O11;e2e-options P2、P9、P10.
+- **測試**:`test/unit-options.test.mjs` O5–O9(含 O5b)、O11;e2e-options P2、P9、P10.
 
 ## R22 登入與登出先後呼叫時以後呼叫者為準(2026-12-28)
 

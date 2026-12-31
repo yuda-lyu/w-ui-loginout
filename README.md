@@ -65,7 +65,7 @@ let ll = wui('wperm', {
         // logOut: '{base}sso/api/logoutByToken?token={token}', //logout讀取
         // checkToken: '{base}sso/api/checkToken?token={token}', //detect讀取
         //以下三鍵不被內建流程讀取, 由使用端取用, 例如ll.getUrl('goSSO')取得取代佔位後之網址, ll.getValue('goSSO')取得原字串
-        // logIn: '{base}sso/?sid=i12-i34-i56-i78', //提供sso指定需返回之專案sid
+        // logIn: '{base}sso/', //sso之登入頁, 登入後轉往sso後台為該使用者設定之網址
         // goSSO: '{base}sso/?token={token}',
         // goPerm: '{baseNoPort}perm/?token={token}',
     },
@@ -129,7 +129,7 @@ ll.login({
 ## 用法
 最小範例(改寫自 `src/WUiLoginout.mjs` 之 JSDoc 範例)。前置條件:
 
-- 於瀏覽器執行,且頁面路徑須以 `/` 結尾(`{base}` 為目前頁面之 origin + pathname,各 API 網址由它串接)
+- 於瀏覽器執行。`{base}` 為目前頁面所在資料夾之網址,各 API 網址由它串接:以 `https://example.com/app/` 或 `https://example.com/app/index.html` 開頁者皆為 `https://example.com/app/`。路徑末段不以 `/` 結尾者一律視為檔名(同頁面內之相對連結);末段不是檔名者(例如前端路由會改變頁面路徑),`urlForVerify` 與 `params` 之網址改給固定值
 - 使用端系統之後端須提供三個 GET 端點(w-web-sso 未提供 `api/getUserByToken`):`api/getUserByToken?token=…` 回 `{"state":"success","msg":<使用者物件>}`;`api/checkToken?token=…` 回 `{"state":"success"}`;`api/logout?token=…` 以 2xx 回應
 - 頁面有一個 `id="btnLogout"` 之按鈕
 - 網址含 `localhost` 時視為開發模式:取不到權杖會改用 `opt.defToken`(預設 `'sys'`)送後端;所用權杖為 `error` 者視為無效權杖,不送出驗證請求,以 `{ text: '登入時無效令牌', msg: 'invalid token' }` 回報,供測試無效權杖之情形
@@ -250,6 +250,10 @@ ll.detect({
 - **建議值**:30000 至 60000(30 至 60 秒),可涵蓋一般之伺服器重新啟動與網路切換。容許時間須大於檢查請求正常之回應時間之兩倍,否則回應較慢之請求會被當成中斷;設得愈長,伺服器真正停止服務時使用者愈晚得知。
 
 ## Breaking changes
+
+晚於 1.0.114 之版本:
+
+- **`{base}`、`{baseNoPort}` 改為目前頁面所在資料夾之網址**:原為整個頁面路徑,以 `/index.html` 開頁者會把檔名併入 API 網址而登入不成。以 `/` 結尾之頁面不受影響。頁面路徑不以 `/` 結尾(例如 `https://example.com/app`)而網址寫成 `'{base}/api/…'` 者,`{base}` 由 `https://example.com/app` 改為 `https://example.com/`,須改以 `https://example.com/app/` 開頁,或改給固定之網址。
 
 晚於 1.0.113 之版本:
 

@@ -78,12 +78,12 @@ function setupE2e({ name }) {
 
     //url, 主機host決定模式: 127.0.0.1為正式模式, localhost為開發模式(wsemi isDev以href含localhost判定)
     env.url = (o = {}) => {
-        let { host = '127.0.0.1', token = null, search = null, cfg = {} } = o
+        let { host = '127.0.0.1', file = '', token = null, search = null, cfg = {} } = o //file: 頁面檔名, 未給者以資料夾開頁
         let q = token === null ? '' : `?token=${encodeURIComponent(token)}`
         if (search !== null) {
             q = search //直接指定查詢字串
         }
-        return `http://${host}:${env.port}/app/${q}#${encodeURIComponent(JSON.stringify(cfg))}`
+        return `http://${host}:${env.port}/app/${file}${q}#${encodeURIComponent(JSON.stringify(cfg))}`
     }
 
     //openApp, 開新頁面(可先於同源空白頁預置localStorage)後導航進fixture頁; beforeGoto供於任何導航前設定頁面(如安裝假時鐘)

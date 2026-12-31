@@ -217,6 +217,29 @@ describe('unit-options', function() {
         assert.equal(ll.getUrl('x'), `${r}#${r}#${r}`)
     })
 
+    it('O5b base與baseNoPort: 目前頁面所在資料夾之網址, 路徑末段不以斜線結尾者視為檔名而去除; 登入驗證之網址由其串接', async function() {
+        for (let [href, base, baseNoPort] of [
+            ['https://a.example/', 'https://a.example/', 'https://a.example/'],
+            ['https://a.example/index.html', 'https://a.example/', 'https://a.example/'],
+            ['https://a.example/app/', 'https://a.example/app/', 'https://a.example/app/'],
+            ['https://a.example/app/index.html?x=/b/c#/d/e', 'https://a.example/app/', 'https://a.example/app/'],
+            ['https://a.example/app', 'https://a.example/', 'https://a.example/'],
+            ['https://a.example/v1.2/app/', 'https://a.example/v1.2/app/', 'https://a.example/v1.2/app/'],
+            ['http://a.example:8080/app/index.html', 'http://a.example:8080/app/', 'http://a.example/app/'],
+        ]) {
+            open('tk', href)
+            env.setReply({ body: { state: 'success', msg: { id: 'u1' } } })
+            let ll = wui('app', { params: { x: '{base}|{baseNoPort}' } })
+            assert.equal(ll.getUrl('x'), `${base}|${baseNoPort}`, href)
+            let p = ll.login()
+            await env.advance(500)
+            assert.equal((await p).state, true, href)
+            assert.deepEqual(env.reqs.map((r) => r.url), [`${base}api/getUserByToken?token=tk`], href)
+            env.restore()
+            env = null
+        }
+    })
+
     it('O6 getUrl: 值以字面取代, 不展開取代樣式, 亦不再取代值內之佔位字樣', function() {
         open(`$&$'$\`$$$1{base}`, `http://127.0.0.1/$&/$$/`)
         let ll = wui('app', { params: { x: '<{token}><{base}>' } })

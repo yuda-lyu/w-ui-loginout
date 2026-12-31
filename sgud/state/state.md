@@ -4,6 +4,7 @@
 
 ## 最近一次驗證
 
+- 2026-12-31 `{base}` 改為目前頁面所在資料夾之網址(R21;以 `/index.html` 開頁者原把檔名併入 API 網址而登入不成;晚於 1.0.114):全套 `npm test` 250 passing／0 failing／0 pending(改前 248);`eslint`(`src`、`test`)0 問題;新增之 O5b、L1b 對改前之 `src` 皆紅.JSDoc 與 README 範例之 `logIn` 不再帶 `sid`(單一登入系統不讀取此參數,登入後轉往後台為該使用者設定之網址).
 - 2026-12-31 fi1952(登出所留快照依網址、localStorage 之次序,開發模式之 `error` 於檢查前記下,`getValue('site')` 固定為建構時之專案名稱,R22、R23;README 與 JSDoc 補 `params` 之鍵、登入與登出之結果、`procLogout` 須回傳真值,R9;晚於 1.0.113):
   - 全套 `npm test` 248 passing／0 failing／0 pending(改前 238);`eslint`(`src`、`test`)0 問題.
   - 改前版:受影響之 4 個單元測試檔 8 failing(TK11、MI4、TO4b、TO4c、TO7、DC12～DC14),`e2e-logout` 之 O8b failing;TK12、O10c、TO5b 為既有行為之涵蓋.
@@ -17,7 +18,7 @@
 - 2026-11-13 pm-uil(瀏覽器啟動改經 w-playwright,R17):`npm test`(`quiet-run --lock`)81 passing／0 failing／0 pending(改前 73,新增 `unit-pwOnly` 5 案、`unit-wpwWiring` 3 案);啟動只用無頭(headless shell),會啟動瀏覽器的案例前後以 `badpw` 讀錯誤次數皆 0;R-PW-ONLY 盤點(`src`、`test`、`toolg`、`package.json`)0 命中;修前紅:靜態測試對 HEAD 副本 PO2、PO3、PO4 紅;變異:出口繞過 w-playwright 時 W1–W3 全紅、丟棄呼叫端選項時 W2 紅、加回 `playwright` 宣告／直接匯入／移除 `autoInstall` 時 PO2／PO1／PO4 紅(皆已還原);eslint 0 error;`dist/`、`docs/`、`src/`、`toolg/`、標準圖(本套件無)0 改動.
 - 2026-11-05 ul309b:`npm test`(`quiet-run --lock`)73 passing(改前 66,新增 `unit-noFixedPorts` 7 案);測試埠一律 `listen(0)` 由作業系統配發(取代 ul309 之保留埠加行程表驗證,見 R16);以真實占用者占住舊埠 8430–8435(`127.0.0.1`、`0.0.0.0`、`::` 各一輪)跑全套皆 73 passing、占用者 PID 皆在且仍回應、被打到 0 次、遮蔽探測 0 次;同機兩份同跑 2 次皆全綠;連跑 6 次(含 2 次 CPU 全飽和)0 失敗;守護變異 20/20 擊殺;eslint 0 error;產品碼、`toolg/`、`dist/`、`docs/`、標準圖(本套件無)0 改動.
 - 2026-11-02 ul267:`npm test`(`quiet-run --lock`)66 passing(改前 65,新增 unit-build B0);依 dspec〈自有套件之發布與建置腳本〉實跑 `cleanFolder` → jsdoc → `gDistRollup`,`dist/w-ui-loginout.umd.js` 與 `.map` 與改前逐 byte 相同,`docs/` 只有 jsdoc 產生時間不同.
-- 套件版本 `package.json` 為 1.0.113.
+- 最近一次發布之版本見 `package.json`.
 
 ## 功能現況
 
@@ -33,7 +34,7 @@
 | detect 生命週期(停止函數、取代、任一實例 logout 時停止同一專案全部實例者) | 已做 | R12 | `test/e2e-detect.test.mjs`、`test/e2e-logout.test.mjs`(B4-O、B4-O2)、`test/unit-token.test.mjs`(MI6、MI7) |
 | detect 容許短暫中斷(`timeErrorTolerant`、`procError`、`procRecover`):只容許無從得知令牌是否有效者,以累計之經過時間計,只計頁面實際在執行之時間(停頓只計一個週期),一直沒有回應者於已用時間過半時先呼叫 `procError` | 已做 | R19 | `test/unit-detectTolerant.test.mjs`、`test/e2e-detectTolerant.test.mjs` |
 | 公開函式與 opt 鍵(getUrl、keyGlobal、timeWaitAnimation、defToken、apiName、retry 等);選項一律經 `getOptReader` 讀取,無效取預設;決定令牌送往何處之 `urlForVerify`、`apiName`、`apiNameForVerify` 給了而無效即於建構時拋錯 | 已做 | R20 | `test/e2e-options.test.mjs`、`test/unit-options.test.mjs` |
-| 網址佔位以字面全部取代,令牌編碼後才併入網址 | 已做 | R21 | `test/unit-options.test.mjs`、`test/e2e-options.test.mjs`(P9、P10) |
+| 網址佔位以字面全部取代,令牌編碼後才併入網址;`{base}` 為目前頁面所在資料夾之網址 | 已做 | R21 | `test/unit-options.test.mjs`、`test/e2e-options.test.mjs`(P9、P10) |
 | README 與 JSDoc 與實作一致 | 已做 | R9 | `test/unit-docs.test.mjs` |
 | 測試埠一律由作業系統配發:所有監聽都是 `listen(0)`,實際埠取自 `server.address().port`,網址與斷言由實際埠衍生,每個會監聽的測試檔印 `[案名] [e2e-port] 實際埠 N(作業系統配發)`;`api-httpGet` 之「拒絕連線埠」為 `listen(0)` 取埠後關閉並以連線確認 `ECONNREFUSED`;無固定基準埠、無保留埠、無行程表驗證、不下殺 | 已做 | R16 | `test/unit-noFixedPorts.test.mjs`(PN-000–PN-006,原始碼靜態掃描);`test/e2e-*.test.mjs` 經 `setupE2e`、`test/api-httpGet.test.mjs` 自行取得實際埠 |
 | 測試之瀏覽器啟動一律經 w-playwright:單一出口 `test/tools/e2eLib.mjs` 之 `launchChromium(opt)` = `wpw.launchChromium({ ...opt, autoInstall: false })`(2026-11-25 起啟動不安裝,取得見下列 R18 列;devDependency `w-playwright` ^1.0.1,實裝版本見 `node_modules/w-playwright/package.json`);只啟動無頭(headless shell),不啟動真 Chrome／Edge／完整 Chromium;`src`、`toolg`、`package.json` 無直接 Playwright 匯入與宣告;README 有 Testing 節(安裝、`ensureChromium()`、離線、守門參數與原因) | 已做 | R17 | `test/unit-pwOnly.test.mjs`(PO0–PO4,靜態盤點)、`test/unit-wpwWiring.test.mjs`(W1–W3,`setBrowserTypeForTest` 接線與 `next()` 真路徑) |

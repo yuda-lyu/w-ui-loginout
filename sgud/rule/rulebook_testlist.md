@@ -41,6 +41,7 @@
 | unit-options | O1–O3 | 選項之有效範圍與無效值 | 計時器實際收到之毫秒數、請求次數、請求網址 | R20 |
 | unit-options | O3b、O3c | 決定令牌送往何處之三鍵 | 無效值(含讀取時拋錯)於建構時拋錯且訊息不含該值、不寫 window、不送請求;未給與空字串之處置;有效值即為送往之處 | R20 |
 | unit-options | O4、O4b | 設定物件之種類、未給 | 非一般物件者建構時拋錯,login、logout、detect 視為未給;未給與 null 取預設 | R20 |
+| unit-options | O5b | 以檔名、資料夾、埠號不同之頁面網址開頁 | `{base}`、`{baseNoPort}` 皆為頁面所在資料夾;登入驗證實際送往之網址 | R21 |
 | unit-options | O5–O9 | 佔位取代與令牌編碼 | 全部出現處、字面取代、TypeError、伺服器端解析得原令牌 | R21 |
 | unit-options | O10c | `params` 給範例之三鍵與由本套件填入之鍵 | 內建流程只送出驗證、檢查、登出三種請求;三鍵由 `getUrl`、`getValue` 取用;後者不採用使用端所給者 | R9、R23 |
 | unit-options | O10、O10b | `keyGlobal` 與 `params` 之鍵含「.」「[」 | 登入、偵測、登出、取值皆照常;只存取本專案之 localStorage 鍵 | R23 |
@@ -64,6 +65,7 @@
 | e2e-detectTolerant | N10–N10c | 真瀏覽器之對話框擋住頁面長於容許時間(真實時間,縮小週期與容許時間) | N10 停頓短於判定停頓之界線:延後一次判定,不登出,關閉後繼續檢查;N10b 停頓長於界線:無任何通知;N10c 分頁隱藏而該輪剛失敗時停頓:恢復後第一輪仍失敗不登出,下一輪成功即恢復 | R19 規則 5 |
 | api-httpGet | H1–H10 | httpGet 語意 | 見 R5 ①–⑧ 逐點 | R5 |
 | e2e-login | L1–L4、L7–L8、L10 | 成功與伺服器判定之失敗 | text 原文、`{token,user}`、LS、請求路徑與 Accept | R4、R6 |
+| e2e-login | L1b | 以 `/app/index.html` 開頁 | 登入成功,驗證請求之路徑同以 `/app/` 開頁者 | R4、R21 |
 | e2e-login | L2、L9(dev 與正式) | 缺 token、`?token=error` | defToken、不送請求 | R4 |
 | e2e-login | L3 | LS 有 token | 成功 | R6 |
 | e2e-login | L5、L6 | 500、網路錯誤 | msg 字串 `Error: ...`,不含網址 | R5、R10 |

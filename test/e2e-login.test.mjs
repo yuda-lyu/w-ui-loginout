@@ -41,6 +41,15 @@ describe('e2e-login', function() {
         assert.deepStrictEqual(pageErrors, [])
     })
 
+    it('L1b 以/app/index.html開頁: 登入成功, 驗證請求與以/app/開頁者相同', async function() {
+        let { page } = await env.openApp({ file: 'index.html', token: 'good' })
+        await waitEvent(page, 'login.return')
+        assert.ok(page.url().includes('/app/index.html'), page.url())
+        assert.strictEqual(await page.locator('#state').textContent(), 'login:success')
+        assert.deepStrictEqual(evsOf(await readEvents(page), 'loginSuccess')[0].arg, { token: 'good', user: { id: 'u1', name: 'User u1', token: 'good' } })
+        assert.deepStrictEqual(verifyReqs().map((v) => v.query), [{ token: 'good' }])
+    })
+
     it('L2 正式模式無token: loginError{text:登入時無效令牌}, 不送驗證請求', async function() {
         let { page } = await env.openApp({})
         await waitEvent(page, 'login.return')
