@@ -44,7 +44,7 @@ async function getRefusedPort() {
 
 
 //api-httpGet: 以Node內建fetch直打本地假伺服器, 驗證httpGet之語意
-//斷言對應規則帳本(CLAUDE_rulebook.md)之R5①–⑧
+//斷言對應規則帳本(sgud/rule/rulebook_flow.md)之R5①–⑧
 describe('api-httpGet', function() {
 
     //埠皆由作業系統配發(listen(0)): port為假伺服器之實際埠(before取得); 拒絕連線埠於H6使用前才取得(縮短取得與使用之間隔)

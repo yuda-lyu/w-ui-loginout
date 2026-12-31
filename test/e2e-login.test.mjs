@@ -3,7 +3,7 @@ import { setupE2e, readEvents, waitEvent, evsOf, getLSToken, observeWindow } fro
 
 
 //e2e-login: 使用者帶?token=導航進使用端頁(只載入建出之UMD), 頁面載入即呼叫login(同下游App.vue)
-//斷言對應規則帳本(CLAUDE_rulebook.md)之R4、R5、R6、R10、R11、R13; 編號見帳本之測試清單
+//斷言對應規則帳本(sgud/rule 之 rulebook_flow.md,R4、R13 在 rulebook.md)之R4、R5、R6、R10、R11、R13; 編號見帳本之測試清單
 describe('e2e-login', function() {
 
     let env = setupE2e({ name: 'e2e-login' })

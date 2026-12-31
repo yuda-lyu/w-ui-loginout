@@ -4,7 +4,7 @@ import { fakeBrowserEnv, loadSrc } from './tools/fakeBrowserEnv.mjs'
 
 
 //unit-token: 令牌之寫入與清除(先後呼叫、寫入失敗、連續登出、驗證結果之判定)與多實例, 以替身環境驗證, 不連線
-//斷言對應規則帳本(sgud/rule/rulebook.md)之R6、R10、R12、R22、R23、R24、R25
+//斷言對應規則帳本(sgud/rule/rulebook_flow.md)之R6、R10、R12、R22、R23、R24、R25
 describe('unit-token', function() {
 
     let KEY = 'app:userToken'
@@ -220,18 +220,28 @@ describe('unit-token', function() {
         }
     })
 
-    it('TK4d 登出期間以另一令牌登入而失敗: 令牌清除, 以登入自身之錯誤回報', async function() {
-        open({ [KEY]: 'tkOld' })
-        env.setReply('hang')
-        let ll = wui('app', { params })
-        let b = await logout(ll)
-        env.ls.set(KEY, 'tkNew')
-        let a = await login(ll)
-        env.reqs[0].settle('ok')
-        assert.equal((await b.pm).state, true)
-        env.reqs[1].settle(NG)
-        assert.deepEqual(await a.pm, { state: false, data: { text: '登入時驗證失敗', msg: 'token expired' } })
-        assert.equal(env.ls.get(KEY), '')
+    it('TK4d 登出期間開始之登入驗證失敗: 令牌清除, 以另一令牌登入者以自身之錯誤回報, 以所登出之令牌登入者以已被取代回報; 登出完成於登入取得令牌之前或之後皆同', async function() {
+        for (let [tk, want] of [['tkNew', { text: '登入時驗證失敗', msg: 'token expired' }], ['tkOld', SUPERSEDED]]) {
+            for (let wait of [0, 2000]) { //0: 登出完成時登入已取得令牌; 2000: 仍在等待連線動畫
+                let tag = `${tk} ${wait}`
+                open({ [KEY]: 'tkOld' })
+                env.setReply('hang')
+                let ll = wui('app', { params, timeWaitAnimation: wait })
+                let b = await logout(ll)
+                env.ls.set(KEY, tk)
+                let a = await login(ll)
+                assert.equal(env.reqs.length, wait === 0 ? 2 : 1, tag)
+                env.reqs[0].settle('ok')
+                assert.equal((await b.pm).state, true, tag)
+                await env.advance(wait)
+                assert.equal(env.reqs.length, 2, `${tag} 登入未送出驗證請求`)
+                assert.equal(new URL(env.reqs[1].url).searchParams.get('token'), tk, tag) //清除後仍以清除前之令牌登入
+                env.reqs[1].settle(NG)
+                assert.deepEqual(await a.pm, { state: false, data: want }, tag)
+                assert.deepEqual(a.evs, [['afterLogin', { state: false, data: want }], ['loginError', want]], tag)
+                assert.equal(env.ls.get(KEY), '', tag)
+            }
+        }
     })
 
     it('TK5 先後以專案為單位: 同一專案之另一實例登出時亦不生效, 他專案不受影響', async function() {
@@ -419,6 +429,77 @@ describe('unit-token', function() {
         assert.equal(o.after, 0)
     })
 
+    it('TK11 開發模式之令牌error視為無效令牌而不送出驗證請求; 該令牌已由較早呼叫之登出登出者, 以已被取代回報', async function() {
+        let INVALID = { text: '登入時無效令牌', msg: 'invalid token' }
+        for (let [host, src, tkLogout, want] of [
+            ['localhost', 'url', null, INVALID], //沒有登出
+            ['localhost', 'ls', null, INVALID],
+            ['localhost', 'def', null, INVALID], //取自defToken
+            ['localhost', 'url', 'error', SUPERSEDED],
+            ['localhost', 'ls', 'error', SUPERSEDED],
+            ['localhost', 'url', 'tkOld', INVALID], //登出者為另一令牌
+            ['127.0.0.1', 'url', null, null], //正式模式照常送出驗證
+        ]) {
+            let tag = [host, src, tkLogout].join()
+            open({}, { href: `http://${host}/app/` })
+            env.setReply((req) => req.url.includes('/logout') ? 'hang' : OK)
+            let ll = wui('app', { params, timeWaitAnimation: 2000, defToken: 'error' })
+            let set = (tk) => {
+                if (src === 'url') {
+                    window.location.search = `?token=${tk}`
+                }
+                else if (src === 'ls') {
+                    env.ls.set(KEY, tk)
+                }
+            }
+            let b = null
+            if (tkLogout !== null) {
+                set(tkLogout)
+                b = await logout(ll)
+            }
+            set('error')
+            let a = await login(ll)
+            if (b !== null) {
+                env.reqs[0].settle('ok')
+                assert.deepEqual(await b.pm, { state: true, data: { token: tkLogout } }, tag)
+            }
+            await env.advance(2000)
+            let r = await a.pm
+            assert.equal(env.reqs.filter((v) => v.url.includes('getUserByToken')).length, want === null ? 1 : 0, tag)
+            assert.deepEqual(r, want === null ? { state: true, data: { token: 'error', user: { id: 'u1' } } } : { state: false, data: want }, tag)
+        }
+    })
+
+    it('TK12 登出之procLogout須回傳真值代表成功: 假值與沒有回傳者視為登出失敗, 錯誤之msg為該回應, 令牌照樣清除', async function() {
+        for (let [v, want] of [[undefined, false], [null, false], [0, false], ['', false], [false, false], [Promise.resolve(undefined), false], [true, true], [1, true], ['x', true], [{}, true], [Promise.resolve(true), true]]) {
+            open()
+            let ll = wui('app', { params })
+            let res = null
+            let errs = []
+            let r = await ll.logout({
+                procLogout: (v2) => {
+                    res = v2
+                    return v
+                },
+                logoutError: (err) => {
+                    errs.push(err)
+                },
+            })
+            assert.equal(res.status, 200)
+            assert.equal(r.state, want)
+            if (want) {
+                assert.deepEqual(r.data, { token: 'tk' })
+                assert.equal(errs.length, 0)
+            }
+            else {
+                assert.equal(r.data.text, '登出失敗')
+                assert.ok(r.data.msg === res)
+                assert.ok(errs.length === 1 && errs[0] === r.data)
+            }
+            assert.equal(env.ls.get(KEY), '')
+        }
+    })
+
     it('MI1 同一keyGlobal而專案不同者: 建構時拋錯, 訊息不含兩者之名稱, 既有實例與全域參數不變', async function() {
         for (let keyGlobal of [undefined, '__kg__', 'a.b']) {
             let k = keyGlobal || '___params___'
@@ -477,6 +558,8 @@ describe('unit-token', function() {
         let ll = wui('app', { params })
         window.___params___.logOut = '{origin}/logout2?token={token}'
         window.___params___.site = 'siteB'
+        assert.equal(ll.getValue('site'), 'app') //專案名稱固定為建構時者, 其餘之鍵採用就地改寫之值
+        assert.equal(ll.getValue('logOut'), '{origin}/logout2?token={token}')
         window.___params___ = { site: 'siteB', origin: 'http://b.example', base: 'http://b.example/', checkToken: 'http://b.example/c?token={token}', logOut: 'http://b.example/o?token={token}' }
         await (await login(ll)).pm
         let stop = await ll.detect({ timePeriod: 500 })
@@ -596,7 +679,7 @@ describe('unit-token', function() {
         assert.equal(d3.evs.length, 2)
     })
 
-    it('MI8 偵測停止後(停止函數、登出), 該次之回呼不留在記憶體', function() {
+    it('MI8 偵測停止後(停止函數、該實例自己登出), 該次之回呼不留在記憶體', function() {
         this.timeout(60000)
         let r = spawnSync(process.execPath, ['--expose-gc', './test/tools/heapDetect.mjs'], { windowsHide: true, encoding: 'utf8', timeout: 50000 })
         assert.equal(r.status, 0, `${r.stdout}${r.stderr}`)

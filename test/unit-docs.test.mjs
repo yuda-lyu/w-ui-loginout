@@ -150,4 +150,41 @@ describe('unit-docs', function() {
         assert.ok(!src.includes('logout會停止進行中之偵測'))
     })
 
+    it('DC12 登入與登出之結果: README與JSDoc載明afterLogin、afterLogout收到{state,data}與兩種state各自之data, procLogout須回傳真值', function() {
+        let usage = readme.slice(0, readme.indexOf('## Breaking changes'))
+        for (let k of ['`login`、`logout` 皆 resolve 為 `{ state, data }`', '| `true`(成功) | `{ token, user }` | `{ token }` |', '| `false`(失敗) | `{ text, msg }` | `{ text, msg }` |', '回傳假值或未回傳(`undefined`)者視為登出失敗', '未回傳者視為登出失敗', '`afterLogin` 收到 `{ state: false, data: <該錯誤> }`']) {
+            assert.ok(usage.includes(k), k)
+        }
+        for (let k of ['login與logout皆resolve為{state,data}，afterLogin與afterLogout收到同一物件', 'data於login為{token,user}，於logout為{token}', '回傳假值或沒有回傳(undefined)者視為登出失敗']) {
+            assert.ok(src.includes(k), k)
+        }
+        assert.ok(!/呼叫 `afterLogin` 與 `loginError`/.test(readme)) //兩者所收到者不同, 不併為一句
+    })
+
+    it('DC13 params之鍵與開發模式: README與JSDoc載明內建流程讀取之鍵、其餘由使用端取用, 令牌error視為無效', function() {
+        let i = readme.indexOf('### `params` 之鍵')
+        let sec = readme.slice(i, readme.indexOf('\n### ', i + 1))
+        assert.deepStrictEqual(sec.match(/^\| `\w+` \| `\w+` \|/gm), ['| `checkToken` | `detect` |', '| `logOut` | `logout` |'])
+        for (let k of ['logIn', 'goSSO', 'goPerm', 'getUrl', 'getValue']) {
+            assert.ok(sec.includes(k), k)
+        }
+        assert.ok(src.includes('內建流程讀取之鍵只有checkToken(detect)與logOut(logout)'))
+        for (let ex of [exampleOf(readme), exampleOf(src, ' * ')]) {
+            let k = ex.indexOf('以下三鍵不被內建流程讀取')
+            assert.ok(k > ex.indexOf('checkToken:'), ex)
+            assert.ok(['logIn:', 'goSSO:', 'goPerm:'].every((v) => ex.indexOf(v) > k), ex)
+        }
+        assert.ok(readme.includes('所用權杖為 `error` 者視為無效權杖,不送出驗證請求'))
+        assert.ok(src.includes(`所用令牌為'error'者視為無效令牌，不送出驗證請求`))
+    })
+
+    it('DC14 README之Breaking changes列出晚於1.0.113之變更', function() {
+        let i = readme.indexOf('晚於 1.0.113 之版本')
+        assert.ok(i > readme.indexOf('## Breaking changes'))
+        let sec = readme.slice(i, readme.indexOf('晚於 1.0.112 之版本'))
+        for (let k of [`\`getValue('site')\` 固定為建構時之專案名稱`, '網址上之權杖才被移除者', 'login superseded', '開發模式下所用權杖為 `error`']) {
+            assert.ok(sec.includes(k), k)
+        }
+    })
+
 })

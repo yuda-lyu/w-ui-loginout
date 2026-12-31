@@ -4,6 +4,11 @@
 
 ## 最近一次驗證
 
+- 2026-12-31 fi1952(登出所留快照依網址、localStorage 之次序,開發模式之 `error` 於檢查前記下,`getValue('site')` 固定為建構時之專案名稱,R22、R23;README 與 JSDoc 補 `params` 之鍵、登入與登出之結果、`procLogout` 須回傳真值,R9;晚於 1.0.113):
+  - 全套 `npm test` 248 passing／0 failing／0 pending(改前 238);`eslint`(`src`、`test`)0 問題.
+  - 改前版:受影響之 4 個單元測試檔 8 failing(TK11、MI4、TO4b、TO4c、TO7、DC12～DC14),`e2e-logout` 之 O8b failing;TK12、O10c、TO5b 為既有行為之涵蓋.
+  - 逐項改回:不記所登出之令牌、不留快照、只讀 localStorage、讀取拋錯不接住、記下令牌移到檢查之後、`site` 改讀參數物件,6 項皆轉紅;TK4d 與 O8b 各於前兩項轉紅.
+  - 新舊對拍 3000 局:相同 2998,不同之 2 局皆屬所述情形.機械變異 33 項:殺 31(含重跑 2),等價 2.
 - 2026-12-29 ul1843(登入等待期間之登出、同一專案全部實例之偵測隨登出停止、登出後不留令牌於記憶體,R12、R22;晚於 1.0.112):全套 `npm test` 238 passing／0 failing／0 pending;隨機程式對照依規則寫成之模型 9,000 局 0 不符(其中 3,000 局為測試所跑;改前版 9,000 局中 2,326 局不符);新舊對拍 18,000 局,未走到刻意修正之 13,477 局 0 處不同(先植入四種差異確認驗得出來);逐項改回 4 項皆轉紅;改動行之機械變異 60 項,存活者皆已補案或證明等價.
 - 2026-12-28 主控驗收補修(R22):登出期間開始之登入,結果不隨兩者之完成先後而變(原清除令牌時亦遞增世代,以另一令牌登入者若晚於登出完成即被判為已取代);全套 221 passing／0 failing／0 pending;隨機先後檢查三個種子、900 組呼叫 × 4 種完成次序,0 不符,逐項改回 4 項皆轉紅.
 - 2026-12-28 ul1741(登入與登出之先後、多實例、localStorage 存取失敗、驗證結果之判定,R22–R25,及 R5、R7、R19–R21 之增補;晚於 1.0.111):全套 `npm test` 220 passing／0 failing／0 pending;新增之案對改前之 `src` 皆先紅(行為原已正確而只補涵蓋者除外:TK3b、TK4b、TK7b、MI2、MI5、O13、O13b、T13e、H10);有效輸入 1,444 案新舊對拍 0 處不同(先植入三種差異確認驗得出來);改動行之機械變異 197 項,存活者皆已補案或證明等價.
@@ -12,7 +17,7 @@
 - 2026-11-13 pm-uil(瀏覽器啟動改經 w-playwright,R17):`npm test`(`quiet-run --lock`)81 passing／0 failing／0 pending(改前 73,新增 `unit-pwOnly` 5 案、`unit-wpwWiring` 3 案);啟動只用無頭(headless shell),會啟動瀏覽器的案例前後以 `badpw` 讀錯誤次數皆 0;R-PW-ONLY 盤點(`src`、`test`、`toolg`、`package.json`)0 命中;修前紅:靜態測試對 HEAD 副本 PO2、PO3、PO4 紅;變異:出口繞過 w-playwright 時 W1–W3 全紅、丟棄呼叫端選項時 W2 紅、加回 `playwright` 宣告／直接匯入／移除 `autoInstall` 時 PO2／PO1／PO4 紅(皆已還原);eslint 0 error;`dist/`、`docs/`、`src/`、`toolg/`、標準圖(本套件無)0 改動.
 - 2026-11-05 ul309b:`npm test`(`quiet-run --lock`)73 passing(改前 66,新增 `unit-noFixedPorts` 7 案);測試埠一律 `listen(0)` 由作業系統配發(取代 ul309 之保留埠加行程表驗證,見 R16);以真實占用者占住舊埠 8430–8435(`127.0.0.1`、`0.0.0.0`、`::` 各一輪)跑全套皆 73 passing、占用者 PID 皆在且仍回應、被打到 0 次、遮蔽探測 0 次;同機兩份同跑 2 次皆全綠;連跑 6 次(含 2 次 CPU 全飽和)0 失敗;守護變異 20/20 擊殺;eslint 0 error;產品碼、`toolg/`、`dist/`、`docs/`、標準圖(本套件無)0 改動.
 - 2026-11-02 ul267:`npm test`(`quiet-run --lock`)66 passing(改前 65,新增 unit-build B0);依 dspec〈自有套件之發布與建置腳本〉實跑 `cleanFolder` → jsdoc → `gDistRollup`,`dist/w-ui-loginout.umd.js` 與 `.map` 與改前逐 byte 相同,`docs/` 只有 jsdoc 產生時間不同.
-- 套件版本 `package.json` 為 1.0.112.
+- 套件版本 `package.json` 為 1.0.113.
 
 ## 功能現況
 
@@ -21,7 +26,7 @@
 | src 裸引用皆宣告且可解析、無除錯輸出 | 已做 | R1、R13 | `test/unit-imports.test.mjs` |
 | 發 GET 請求單一出口 `src/httpGet.mjs`(原生 fetch,語意對齊原 axios 用法) | 已做 | R5 | `test/api-httpGet.test.mjs` |
 | login / logout / detect 之行為、錯誤物件 `{text, msg}`、回呼拋錯處置 | 已做 | R4、R6、R7、R10、R11 | `test/e2e-login.test.mjs`、`test/e2e-logout.test.mjs`、`test/e2e-detect.test.mjs` |
-| 登入與登出先後呼叫時以後呼叫者為準,結果不隨完成先後與登入取得令牌之時點而變;令牌之寫入與清除只有一處,登出後不留令牌於記憶體;連續登出共用同一請求(同一實例) | 已做 | R22 | `test/unit-tokenOrder.test.mjs`(TO1–TO7)、`test/unit-token.test.mjs`(TK1–TK5、TK8、TK8b、TK10)、`test/e2e-logout.test.mjs`(O8) |
+| 登入與登出先後呼叫時以後呼叫者為準,結果不隨完成先後與登入取得令牌之時點而變;令牌之寫入與清除只有一處,登出後不留令牌於記憶體;連續登出共用同一請求(同一實例) | 已做 | R22 | `test/unit-tokenOrder.test.mjs`(TO1–TO7)、`test/unit-token.test.mjs`(TK1–TK5、TK8、TK8b、TK10、TK11)、`test/e2e-logout.test.mjs`(O8、O8b) |
 | 多實例各以建構時之設定為準;同一 `keyGlobal` 而專案不同者於建構時拒絕;鍵名以字面使用 | 已做 | R23 | `test/unit-token.test.mjs`(MI1–MI5)、`test/unit-options.test.mjs`(O10、O10b) |
 | localStorage 無法存取時以 `{text, msg}` 經結果回呼回報 | 已做 | R24 | `test/unit-token.test.mjs`(TK6–TK7b) |
 | 登入驗證結果只認 `success` | 已做 | R25 | `test/unit-token.test.mjs`(TK9)、`test/e2e-login.test.mjs` |
@@ -38,6 +43,7 @@
 ## 已知缺口與待辦
 
 - R15 另案:讀完 `?token=` 不清網址;`params` 值非字串時 `getUrl` 拋 TypeError;caniuse-lite 更新;wsemi `isDev()` 之 `if (location)` 防護無效(主控記為 wsemi 另案).
+- 登入等待期間,網址之令牌於登出完成之前即被移除且 localStorage 亦無令牌者,登入以「登入時無效令牌」回報而非已被取代(R22〈已知限制〉).
 - 登入與登出之先後(R22)只於同一頁面之同一份模組內判定:其他分頁、使用端直接改寫 localStorage、同一頁面載入兩份本套件者不在內.共用登出請求只限同一實例.
 - 專案狀態(R22 之 `sessions`)每個用過之專案名稱保留一筆至頁面關閉,沒有移除之介面;專案名稱須為固定少數(README 已載明).
 - 令牌含不成對之代理字元時 `getUrl` 拋 URIError;沒有令牌時 `getUrl` 之 `{token}` 為 `null` 字樣(兩者接受不改,見 R15).

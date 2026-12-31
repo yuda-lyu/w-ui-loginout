@@ -159,9 +159,14 @@
                     })
             }
 
+            //doLogout, cfg.cleanUrl為true者於登出結束後以history移除網址之查詢字串(同單頁應用清掉網址上之token), hash不變
             function doLogout(inst) {
                 inst.logout(logoutOpt)
                     .then(function(r) {
+                        if (cfg.cleanUrl) {
+                            history.replaceState(null, '', location.pathname + location.hash)
+                            ev('cleanUrl', location.search)
+                        }
                         ev('logout.return', r)
                         elState.textContent = 'logout:' + (r.state ? 'success' : 'error')
                     })

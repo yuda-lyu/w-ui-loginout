@@ -4,7 +4,7 @@ import { fakeBrowserEnv, loadSrc } from './tools/fakeBrowserEnv.mjs'
 
 
 //unit-options: 選項之無效值處置與網址範本之取代、編碼, 以替身環境驗證, 不連線
-//斷言對應規則帳本(sgud/rule/rulebook.md)之R20、R21
+//斷言對應規則帳本(sgud/rule/rulebook_flow.md)之R20、R21
 describe('unit-options', function() {
 
     let TOKEN = `a+b/c==&d=1#e?f %41$&$'{origin}中` //含網址保留字元、已編碼樣式、取代樣式與佔位字樣
@@ -310,6 +310,29 @@ describe('unit-options', function() {
         assert.equal(ll.getValue('z'), null)
         assert.equal(ll.getValue('none'), '')
         assert.equal(ll.getValue(), '')
+    })
+
+    it('O10c params之鍵: 內建流程只讀取checkToken與logOut, 其餘由getUrl(取代佔位)、getValue(原值)取用; 由本套件填入之鍵不採用使用端所給者', async function() {
+        open()
+        env.setReply({ body: { state: 'success', msg: { id: 'u1' } } })
+        let extra = { logIn: '{base}sso/?sid=s1', goSSO: '{base}sso/?token={token}', goPerm: '{baseNoPort}perm/?token={token}' }
+        let ll = wui('app', { params: { ...params, ...extra, site: 'x', origin: 'http://x.example', originNoPort: 'http://x.example', base: 'http://x.example/', baseNoPort: 'http://x.example/' } })
+        let p = ll.login()
+        await env.advance(500)
+        assert.equal((await p).state, true)
+        let stop = await ll.detect({ timePeriod: 500 })
+        await env.advance(500)
+        stop()
+        assert.equal((await ll.logout()).state, true)
+        assert.deepEqual(env.reqs.map((r) => r.url), [
+            'http://127.0.0.1/app/api/getUserByToken?token=tk',
+            'http://127.0.0.1/checkToken?token=tk',
+            'http://127.0.0.1/logout?token=tk',
+        ])
+        env.ls.set('app:userToken', 'tk')
+        assert.deepEqual(Object.keys(extra).map((k) => ll.getValue(k)), Object.values(extra))
+        assert.deepEqual(Object.keys(extra).map((k) => ll.getUrl(k)), ['http://127.0.0.1/app/sso/?sid=s1', 'http://127.0.0.1/app/sso/?token=tk', 'http://127.0.0.1/app/perm/?token=tk'])
+        assert.deepEqual(['site', 'origin', 'originNoPort', 'base', 'baseNoPort'].map((k) => ll.getValue(k)), ['app', 'http://127.0.0.1', 'http://127.0.0.1', 'http://127.0.0.1/app/', 'http://127.0.0.1/app/'])
     })
 
     it('O11 驗證端點之網址已含查詢字串者: 令牌接於其後, 既有參數不變', async function() {

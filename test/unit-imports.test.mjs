@@ -5,7 +5,7 @@ import { fdSrcAbs } from './tools/srcDir.mjs'
 
 
 //unit-imports: src之靜態盤點
-//斷言對應規則帳本(CLAUDE_rulebook.md)之R1(引用皆宣告且可解析)、R13(無除錯輸出)
+//斷言對應規則帳本(sgud/rule/rulebook.md)之R1(引用皆宣告且可解析)、R13(無除錯輸出)
 
 
 //selfProvided, 自有套件已自帶之相依(全域規範§7): 套件名 → 提供者; 測試另驗提供者確實將其列為dependencies

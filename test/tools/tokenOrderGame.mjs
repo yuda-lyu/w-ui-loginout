@@ -28,7 +28,7 @@ function mulberry32(seed) {
  *
  * 規則: ①一次登入開始後又有任何登入或登出開始者, 不生效; ②較早開始之登出, 於該登入期間完成而所登出之令牌即該登入所用者, 不生效;
  * ③不生效者不改動令牌; 生效之登入, 成功者寫入, 失敗者清除; ④登出完成時清除, 惟最近一次登入成功者較該登出晚開始且令牌不同時不清除;
- * ⑤登入於等待結束時取令牌: 網址, 其次localStorage; localStorage內者於等待期間已被登出清除者, 仍以清除前者計
+ * ⑤登入於等待結束時取令牌: 網址, 其次localStorage; 兩者皆無而等待期間曾有登出清除令牌者, 以清除當時會取得者(同樣依序為網址、localStorage)計
  *
  * @param {String} ls 輸入localStorage內令牌之初始值
  * @returns {Object} 回傳模型物件
@@ -80,15 +80,16 @@ function genModel(ls) {
         return res
     }
 
-    //endLogout, 登出完成
-    m.endLogout = (c) => {
+    //endLogout, 登出完成, url為當時網址之令牌
+    m.endLogout = (c, url) => {
         c.end = step
         if (lastOk !== null && lastOk.seq > c.seq && lastOk.tk !== c.tk) {
             return
         }
+        let was = url || m.ls
         for (let v of calls) {
-            if (v.kind === 'login' && v.end === null && v.tk === null && m.ls !== '') {
-                v.was = m.ls
+            if (v.kind === 'login' && v.end === null && v.tk === null && was !== '') {
+                v.was = was
             }
         }
         m.ls = ''
@@ -119,7 +120,7 @@ async function playGame({ wui, rand, burst }) {
     env.setReply((req) => ['/logout', '/app/api/getUserByToken'].includes(new URL(req.url).pathname) ? 'hang' : undefined)
 
     let logs = []
-    let stat = { calls: 0, superseded: 0, revoked: 0, success: 0, waitingLogout: 0 }
+    let stat = { calls: 0, superseded: 0, revoked: 0, success: 0, waitingLogout: 0, kept: 0 }
     let bad = null
     try {
         let m = genModel(ls0)
@@ -177,7 +178,7 @@ async function playGame({ wui, rand, burst }) {
                 return
             }
             if (c.tk === '') {
-                m.endLogout(c)
+                m.endLogout(c, url)
                 expect(c, { state: false, data: { text: '無法取得登出用token', msg: 'invalid token' } })
                 return
             }
@@ -196,6 +197,7 @@ async function playGame({ wui, rand, burst }) {
             await env.advance(500)
             logs.push(`tick(url=${url})`)
             for (let c of m.calls.filter((v) => v.kind === 'login' && v.tk === null && v.due <= now && v.end === null).sort((a, b) => a.due - b.due || a.seq - b.seq)) {
+                stat.kept += url === '' && m.ls === '' && c.was !== '' ? 1 : 0 //以登出所留下者計
                 if (m.acquire(c, url)) {
                     c.req = env.reqs[nReq]
                     nReq += 1
@@ -223,7 +225,7 @@ async function playGame({ wui, rand, burst }) {
                 stat.waitingLogout += m.calls.some((v) => v.kind === 'login' && v.end === null && v.tk === null) ? 1 : 0
                 req.settle(ok ? 'ok' : 500)
                 for (let c of cs) {
-                    m.endLogout(c)
+                    m.endLogout(c, url)
                     if (ok) {
                         c.wantNames.push('procLogout')
                     }

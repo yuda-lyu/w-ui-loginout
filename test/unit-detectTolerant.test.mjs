@@ -3,7 +3,7 @@ import { fakeBrowserEnv, loadSrc } from './tools/fakeBrowserEnv.mjs'
 
 
 //unit-detectTolerant: detect之容許中斷(timeErrorTolerant、procError、procRecover), 以假時鐘驗證, 不等待真實時間
-//斷言對應規則帳本(sgud/rule/rulebook.md)之R19
+//斷言對應規則帳本(sgud/rule/rulebook_flow.md)之R19
 describe('unit-detectTolerant', function() {
 
     let PERIOD = 2000 //輪詢週期, 第n輪於起動後n*2000ms

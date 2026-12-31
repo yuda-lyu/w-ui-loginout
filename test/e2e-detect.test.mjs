@@ -4,7 +4,7 @@ import { pollUntil } from './tools/e2eLib.mjs'
 
 
 //e2e-detect: 登入成功後使用端頁啟動detect(輪詢檢查令牌)
-//斷言對應規則帳本(CLAUDE_rulebook.md)之R5、R7、R10、R11、R12、R13
+//斷言對應規則帳本(sgud/rule 之 rulebook_flow.md,R13 在 rulebook.md)之R5、R7、R10、R11、R12、R13
 describe('e2e-detect', function() {
 
     let env = setupE2e({ name: 'e2e-detect' })

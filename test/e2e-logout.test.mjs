@@ -3,7 +3,7 @@ import { setupE2e, readEvents, waitEvent, evsOf, getLSToken, observeWindow } fro
 
 
 //e2e-logout: 登入後點使用端頁之「登出」鈕
-//斷言對應規則帳本(sgud/rule/rulebook.md)之R5、R6、R7、R10、R11、R12、R22
+//斷言對應規則帳本(sgud/rule/rulebook_flow.md)之R5、R6、R7、R10、R11、R12、R22
 describe('e2e-logout', function() {
 
     let env = setupE2e({ name: 'e2e-logout' })
@@ -182,28 +182,38 @@ describe('e2e-logout', function() {
         assert.strictEqual(await getLSToken(page), '')
     })
 
-    it('O8 登出未完成時再登入, 登出於登入等待連線動畫期間完成: 網址仍帶同一令牌, 登入不生效, LS維持清空', async function() {
-        env.srv.setMode({ logout: 'slow', slowMs: 2000 })
-        let { page } = await env.openApp({ token: 'good', preLS: 'good', cfg: { login: false, wopt: { params: pLogOut, timeWaitAnimation: 4000 } } })
-        await page.locator('#btnLogout').click()
-        await page.locator('#btnLogin').click()
-        await waitEvent(page, 'login2.return')
-        let evs = await readEvents(page)
+    for (let [id, name, preLS, cleanUrl] of [
+        ['O8', '網址仍帶同一令牌', 'good', false],
+        ['O8b', '令牌只在網址而登出後即被移除', null, true],
+    ]) {
+        it(`${id} 登出未完成時再登入, 登出於登入等待連線動畫期間完成: ${name}, 登入不生效, LS維持清空`, async function() {
+            env.srv.setMode({ logout: 'slow', slowMs: 2000 })
+            let { page } = await env.openApp({ token: 'good', preLS, cfg: { login: false, cleanUrl, wopt: { params: pLogOut, timeWaitAnimation: 4000 } } })
+            await page.locator('#btnLogout').click()
+            await page.locator('#btnLogin').click()
+            await waitEvent(page, 'login2.return')
+            let evs = await readEvents(page)
 
-        //先後: 登入開始 → 登出完成 → 登入取得令牌而送出驗證請求
-        let tLogout = evsOf(evs, 'logout.return')[0].t
-        let verifyReqs = env.srv.getLog().filter((v) => v.path === '/app/api/getUserByToken')
-        assert.strictEqual(verifyReqs.length, 1)
-        assert.ok(evsOf(evs, 'login2.call')[0].t < tLogout)
-        assert.ok(tLogout < verifyReqs[0].t)
+            //前提: 登入取得令牌時, 網址是否仍帶令牌
+            assert.deepStrictEqual(evsOf(evs, 'cleanUrl').map((v) => v.arg), cleanUrl ? [''] : [])
+            assert.strictEqual(new URL(page.url()).search, cleanUrl ? '' : '?token=good')
 
-        //R22規則4
-        let want = { text: '登入已被後續之登入或登出取代', msg: 'login superseded' }
-        assert.deepStrictEqual(evsOf(evs, 'logout.return')[0].arg, { state: true, data: { token: 'good' } })
-        assert.deepStrictEqual(evsOf(evs, 'login2.return')[0].arg, { state: false, data: want })
-        assert.deepStrictEqual(evsOf(evs, 'loginError').map((v) => v.arg), [want])
-        assert.strictEqual(evsOf(evs, 'loginSuccess').length, 0)
-        assert.strictEqual(await getLSToken(page), '')
-    })
+            //先後: 登入開始 → 登出完成 → 登入取得令牌而送出驗證請求, 所送者即所登出之令牌
+            let tLogout = evsOf(evs, 'logout.return')[0].t
+            let verifyReqs = env.srv.getLog().filter((v) => v.path === '/app/api/getUserByToken')
+            assert.strictEqual(verifyReqs.length, 1)
+            assert.ok(evsOf(evs, 'login2.call')[0].t < tLogout)
+            assert.ok(tLogout < verifyReqs[0].t)
+
+            //R22規則4
+            let want = { text: '登入已被後續之登入或登出取代', msg: 'login superseded' }
+            assert.deepStrictEqual(evsOf(evs, 'logout.return')[0].arg, { state: true, data: { token: 'good' } })
+            assert.deepStrictEqual(evsOf(evs, 'login2.return')[0].arg, { state: false, data: want })
+            assert.deepStrictEqual(evsOf(evs, 'afterLogin').map((v) => v.arg), [{ state: false, data: want }])
+            assert.deepStrictEqual(evsOf(evs, 'loginError').map((v) => v.arg), [want])
+            assert.strictEqual(evsOf(evs, 'loginSuccess').length, 0)
+            assert.strictEqual(await getLSToken(page), '')
+        })
+    }
 
 })

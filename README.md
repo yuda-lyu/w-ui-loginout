@@ -62,9 +62,10 @@ function loginError(data) {
 console.log('login...')
 let ll = wui('wperm', {
     params: {
+        // logOut: '{base}sso/api/logoutByToken?token={token}', //logout讀取
+        // checkToken: '{base}sso/api/checkToken?token={token}', //detect讀取
+        //以下三鍵不被內建流程讀取, 由使用端取用, 例如ll.getUrl('goSSO')取得取代佔位後之網址, ll.getValue('goSSO')取得原字串
         // logIn: '{base}sso/?sid=i12-i34-i56-i78', //提供sso指定需返回之專案sid
-        // logOut: '{base}sso/api/logoutByToken?token={token}',
-        // checkToken: '{base}sso/api/checkToken?token={token}',
         // goSSO: '{base}sso/?token={token}',
         // goPerm: '{baseNoPort}perm/?token={token}',
     },
@@ -131,7 +132,7 @@ ll.login({
 - 於瀏覽器執行,且頁面路徑須以 `/` 結尾(`{base}` 為目前頁面之 origin + pathname,各 API 網址由它串接)
 - 使用端系統之後端須提供三個 GET 端點(w-web-sso 未提供 `api/getUserByToken`):`api/getUserByToken?token=…` 回 `{"state":"success","msg":<使用者物件>}`;`api/checkToken?token=…` 回 `{"state":"success"}`;`api/logout?token=…` 以 2xx 回應
 - 頁面有一個 `id="btnLogout"` 之按鈕
-- 網址含 `localhost` 時視為開發模式:取不到權杖會改用 `opt.defToken`(預設 `'sys'`)送後端
+- 網址含 `localhost` 時視為開發模式:取不到權杖會改用 `opt.defToken`(預設 `'sys'`)送後端;所用權杖為 `error` 者視為無效權杖,不送出驗證請求,以 `{ text: '登入時無效令牌', msg: 'invalid token' }` 回報,供測試無效權杖之情形
 
 ```js
 import wui from 'w-ui-loginout/src/WUiLoginout.mjs'
@@ -161,7 +162,7 @@ ll.login({
     },
 })
 
-//登出: 呼叫 logOut 網址(未給 procLogout 時成敗只看 HTTP 狀態), 清除權杖並停止偵測
+//登出: 呼叫 logOut 網址(未給 procLogout 時成敗只看 HTTP 狀態; 給了者須回傳真值代表成功, 未回傳者視為登出失敗), 清除權杖並停止偵測
 document.querySelector('#btnLogout').addEventListener('click', () => {
     ll.logout({
         logoutSuccess: () => {
@@ -171,12 +172,36 @@ document.querySelector('#btnLogout').addEventListener('click', () => {
 })
 ```
 
+### `params` 之鍵
+
+內建流程只讀取下列兩鍵:
+
+| 鍵 | 讀取者 | 說明 |
+| --- | --- | --- |
+| `checkToken` | `detect` | 檢查權杖之網址;未設定者 `detect` 不啟動,以 `{ text: '無法取得驗證令牌用設定資訊', msg: 'invalid urlCheckToken' }` reject |
+| `logOut` | `logout` | 登出之網址;未設定者視為登出失敗,錯誤為 `{ text: '無法取得登出用設定資訊', msg: 'invalid urlLogOut' }` |
+
+其餘之鍵(例如上方範例之 `logIn`、`goSSO`、`goPerm`)由使用端自行取用:`ll.getUrl('goSSO')` 取得取代佔位後之網址,`ll.getValue('goSSO')` 取得原字串。`site`、`origin`、`originNoPort`、`base`、`baseNoPort` 由本套件填入,於 `params` 給同名之鍵者不採用。
+
+### 登入與登出之結果
+
+`login`、`logout` 皆 resolve 為 `{ state, data }`,`afterLogin`、`afterLogout` 收到同一物件:
+
+| `state` | `login` 之 `data` | `logout` 之 `data` |
+| --- | --- | --- |
+| `true`(成功) | `{ token, user }` | `{ token }` |
+| `false`(失敗) | `{ text, msg }` | `{ text, msg }` |
+
+`loginSuccess`、`loginError`、`logoutSuccess`、`logoutError` 只收到其中之 `data`。
+
+`logout` 之 `procLogout(res)` 用於判定登出之回應是否成功,須回傳真值(或 resolve 為真值之 Promise)代表成功;回傳假值或未回傳(`undefined`)者視為登出失敗,錯誤為 `{ text: '登出失敗', msg: res }`。只要查看回應而不判定者,改用 `afterLogout`,或於 `procLogout` 結尾回傳 `true`。未給 `procLogout` 時,任何 2xx 皆視為成功。
+
 ### 先後呼叫與多個專案
 
-- **後呼叫者為準**:`login` 完成前又呼叫 `login` 或 `logout`,或較早呼叫而尚未完成之 `logout` 於其間登出了同一權杖者,該次 `login` 不論成敗皆不生效,不改動權杖,並以 `{ text: '登入已被後續之登入或登出取代', msg: 'login superseded' }` 呼叫 `afterLogin` 與 `loginError`。以 `loginError` 轉址或顯示錯誤者,可由 `msg` 略過這種情形。登入尚在等待 `timeWaitAnimation` 時該 `logout` 已完成者亦同;以另一權杖登入者不受該 `logout` 影響。先後只於同一頁面內判定,不含其他分頁。
+- **後呼叫者為準**:`login` 完成前又呼叫 `login` 或 `logout`,或較早呼叫而尚未完成之 `logout` 於其間登出了同一權杖者,該次 `login` 不論成敗皆不生效,不改動權杖,錯誤為 `{ text: '登入已被後續之登入或登出取代', msg: 'login superseded' }`:`loginError` 收到該錯誤,`afterLogin` 收到 `{ state: false, data: <該錯誤> }`。以 `loginError` 轉址或顯示錯誤者,可由 `msg` 略過這種情形。登入尚在等待 `timeWaitAnimation` 時該 `logout` 已完成者亦同,等待結束時網址與 localStorage 皆無權杖者,以該 `logout` 清除前 `login` 會取得之權杖計;以另一權杖登入者不受該 `logout` 影響。先後只於同一頁面內判定,不含其他分頁。
 - **連續登出**:前一次登出之請求尚未完成而再次呼叫 `logout` 者,共用該請求,各次之回呼照常呼叫。
 - **登出與偵測**:同一專案建立多個實例時,任一實例之 `logout` 皆停止該專案全部實例進行中之偵測,不論登出成敗,各偵測不再呼叫任何回呼;之後可重新呼叫 `detect`。
-- **多個專案**:同一頁面使用多個專案名稱(第 1 引數)時,須各給不同之 `keyGlobal`。各實例以自己建構時之設定為準。專案名稱須為固定之少數幾個,每個用過之名稱會保留一筆狀態至頁面關閉。
+- **多個專案**:同一頁面使用多個專案名稱(第 1 引數)時,須各給不同之 `keyGlobal`。各實例以自己建構時之設定為準,`getValue('site')` 固定為建構時之專案名稱。專案名稱須為固定之少數幾個,每個用過之名稱會保留一筆狀態至頁面關閉。
 
 ### 容許短暫中斷
 
@@ -226,14 +251,20 @@ ll.detect({
 
 ## Breaking changes
 
+晚於 1.0.113 之版本:
+
+- **`getValue('site')` 固定為建構時之專案名稱**:不隨 `window` 內參數物件之 `site` 就地改寫而變;其餘之鍵照常採用就地改寫之值。
+- **登入等待 `timeWaitAnimation` 期間,較早呼叫之登出先完成,其後網址上之權杖才被移除者**:等待結束時網址與 localStorage 皆無權杖,以登出清除當時 `login` 會取得之權杖(依序為網址、localStorage)計。與所登出者相同即以 `login superseded` 回報,為另一權杖者照常送出驗證。
+- **開發模式下所用權杖為 `error` 而該權杖已由較早呼叫之登出登出者**:`login` 以 `login superseded` 回報;沒有該登出者為 `invalid token`。
+
 晚於 1.0.112 之版本:
 
 - **任一實例登出即停止同一專案全部實例之偵測**:原只停止呼叫 `logout` 之實例自己之偵測,同一專案之其他實例仍繼續檢查,並於登出後另以「令牌已清除」呼叫其 `procLogout`。改為全部停止,其 `procLogout` 不再被呼叫。以其他實例之 `procLogout` 得知使用者已登出者,須改用 `logout` 之 `afterLogout` 或 `logoutSuccess`;登出後仍要偵測者須重新呼叫 `detect`。
-- **登入於等待 `timeWaitAnimation` 期間,較早呼叫之登出先完成者,結果改為與其他完成先後相同**:以所登出之同一權杖登入者,原會再次登入並寫回該權杖(權杖來自網址),或以「登入時無效令牌」失敗(來自 localStorage;開發模式則改以 `defToken` 登入),改為一律不生效,以 `msg` 為 `login superseded` 之錯誤呼叫 `afterLogin` 與 `loginError`。以 localStorage 內之另一權杖登入者,原會因該登出清除權杖而失敗,改為照常登入。已依 `msg` 略過 `login superseded` 之使用端不必修改。
+- **登入於等待 `timeWaitAnimation` 期間,較早呼叫之登出先完成者,結果改為與其他完成先後相同**:以所登出之同一權杖登入者,原會再次登入並寫回該權杖(權杖來自網址),或以「登入時無效令牌」失敗(來自 localStorage;開發模式則改以 `defToken` 登入),改為一律不生效,`loginError` 收到 `msg` 為 `login superseded` 之錯誤,`afterLogin` 收到 `state` 為 `false` 而 `data` 為該錯誤之物件。以 localStorage 內之另一權杖登入者,原會因該登出清除權杖而失敗,改為照常登入。已依 `msg` 略過 `login superseded` 之使用端不必修改。
 
 晚於 1.0.111 之版本:
 
-- **登入完成前又呼叫 `login`、`logout` 者,該次登入不生效**:原先後完成者皆會改動權杖,登出後才完成之登入會再次寫入權杖。改為先前之登入以 `{ text: '登入已被後續之登入或登出取代', msg: 'login superseded' }` 呼叫 `afterLogin` 與 `loginError`,不呼叫 `loginSuccess`。於 `loginError` 轉址而可能重複呼叫 `login` 之使用端,須先排除 `msg` 為 `login superseded` 者。
+- **登入完成前又呼叫 `login`、`logout` 者,該次登入不生效**:原先後完成者皆會改動權杖,登出後才完成之登入會再次寫入權杖。改為先前之登入以錯誤 `{ text: '登入已被後續之登入或登出取代', msg: 'login superseded' }` 呼叫 `loginError`,`afterLogin` 收到 `{ state: false, data: <該錯誤> }`,不呼叫 `loginSuccess`。於 `loginError` 轉址而可能重複呼叫 `login` 之使用端,須先排除 `msg` 為 `login superseded` 者。
 - **驗證端點須回 `state` 為 `success`**:`login` 原只把 `state` 為 `error` 者視為失敗;改為只有 `state` 為 `success` 且 `msg` 為使用者物件者成功。`state` 為 `error` 者仍為「登入時驗證失敗」,並帶伺服器之 `msg`;沒有 `state`、為其他值或 `msg` 不是使用者物件者,一律為「登入時無法取得使用者資訊」。未回傳 `state` 之伺服器須補上。
 - **同一 `keyGlobal` 不可由不同專案共用**:原後建立者覆寫先建立者之設定;改為建構時拋錯 `invalid opt.keyGlobal: must be a key not used by another site`。同一頁面使用多個專案者,須各給不同之 `keyGlobal`。
 - **各實例以自己建構時之設定為準**:原每次皆讀 `window` 內之參數物件。就地改寫該物件之網址(例如 `window.___params___.logOut = …`)仍有效;把整個物件換掉、改寫其 `site`,或同一專案重複建立時,先建立之實例不再受影響,須改用新建立之實例。

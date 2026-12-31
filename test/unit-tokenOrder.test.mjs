@@ -4,7 +4,7 @@ import { mulberry32, playGame } from './tools/tokenOrderGame.mjs'
 
 
 //unit-tokenOrder: 登入與登出交錯時之結果, 不隨兩者完成之先後, 亦不隨登入取得令牌之時點(等待連線動畫之前或之後)而變, 以替身環境驗證, 不連線
-//斷言對應規則帳本(sgud/rule/rulebook.md)之R22
+//斷言對應規則帳本(sgud/rule/rulebook_flow.md)之R22
 describe('unit-tokenOrder', function() {
 
     let KEY = 'app:userToken'
@@ -22,9 +22,9 @@ describe('unit-tokenOrder', function() {
     })
 
     //open, 建立替身環境: 只列驗證與登出兩種請求, 皆懸置待測試決定結果, 其餘請求使該案失敗
-    let open = (ls, urlToken = '') => {
+    let open = (ls, urlToken = '', host = '127.0.0.1') => {
         close()
-        env = fakeBrowserEnv({ ls, href: `http://127.0.0.1/app/${urlToken === '' ? '' : `?token=${urlToken}`}` })
+        env = fakeBrowserEnv({ ls, href: `http://${host}/app/${urlToken === '' ? '' : `?token=${urlToken}`}` })
         env.setReply((req) => {
             let p = new URL(req.url).pathname
             return p === '/logout' || p === '/app/api/getUserByToken' ? 'hang' : undefined
@@ -240,6 +240,110 @@ describe('unit-tokenOrder', function() {
         }
     })
 
+    it('TO4b 登出完成後網址之令牌才被移除: 以登出清除當時登入會取得之令牌(依序為網址、localStorage)計, 與所登出者相同即不生效, 為另一令牌者照常登入', async function() {
+        for (let host of ['127.0.0.1', 'localhost']) { //開發模式亦不改用defToken
+            for (let logoutReply of ['ok', 500]) {
+                for (let [urlToken, lsToken, want] of [
+                    ['tkOld', '', '取代'], //令牌只在網址
+                    ['tkOld', 'tkLs', '取代'], //localStorage另有令牌, 仍以網址者為先
+                    ['tkNew', '', '成功'], //登出呼叫後網址已換成另一令牌
+                    ['tkNew', 'tkOld', '成功'],
+                    ['', 'tkOld', '取代'], //登出完成前網址之令牌即已移除, 只剩localStorage者
+                ]) {
+                    let tag = [host, logoutReply, urlToken, lsToken].join()
+                    open({}, 'tkOld', host)
+                    let ll = wui('app', { params, timeWaitAnimation: WAIT })
+                    let b = call(ll, 'logout')
+                    setUrlToken(urlToken)
+                    env.ls.set(KEY, lsToken)
+                    let a = call(ll, 'login')
+                    await env.flush()
+                    assert.equal(tokenOf(reqOf('/logout')), 'tkOld', tag)
+                    reqOf('/logout').settle(logoutReply)
+                    assert.equal((await b.pm).state, logoutReply === 'ok', tag)
+                    setUrlToken('') //應用於登出完成後才移除網址之令牌
+                    await env.advance(WAIT)
+                    let req = reqOf('/app/api/getUserByToken')
+                    let tk = want === '成功' ? 'tkNew' : 'tkOld'
+                    assert.equal(tokenOf(req), tk, tag)
+                    req.settle(OK)
+                    assert.deepEqual(await a.pm, want === '成功' ? { state: true, data: { token: tk, user: USER } } : { state: false, data: SUPERSEDED }, tag)
+                    assert.deepEqual(a.names, want === '成功' ? ['afterGetUser', 'afterLogin', 'loginSuccess'] : ['afterLogin', 'loginError'], tag)
+                    assert.equal(env.ls.get(KEY), want === '成功' ? tk : '', tag)
+                }
+            }
+        }
+    })
+
+    it('TO4c 登出清除時網址與localStorage皆已沒有令牌: 沒有可留下者, 登入以無效令牌回報; 已有前一次登出留下者保留該次者', async function() {
+        open({}, 'tkOld')
+        let ll = wui('app', { params, timeWaitAnimation: WAIT })
+        let b = call(ll, 'logout')
+        let a = call(ll, 'login')
+        setUrlToken('')
+        await env.flush()
+        reqOf('/logout').settle('ok')
+        assert.equal((await b.pm).state, true)
+        await env.advance(WAIT)
+        assert.deepEqual(await a.pm, { state: false, data: { text: '登入時無效令牌', msg: 'invalid token' } })
+
+        //兩次登出, 前一次完成時留下tk2, 其後網址之令牌移除, 後一次完成時已無令牌
+        open({}, 'tk1')
+        ll = wui('app', { params, timeWaitAnimation: WAIT })
+        let b1 = call(ll, 'logout')
+        setUrlToken('tk2')
+        let b2 = call(ll, 'logout')
+        a = call(ll, 'login')
+        await env.flush()
+        assert.deepEqual(env.reqs.map(tokenOf), ['tk1', 'tk2'])
+        env.reqs[0].settle('ok')
+        await b1.pm
+        setUrlToken('')
+        env.reqs[1].settle('ok')
+        await b2.pm
+        await env.advance(WAIT)
+        assert.equal(tokenOf(reqOf('/app/api/getUserByToken')), 'tk2')
+        reqOf('/app/api/getUserByToken').settle(OK)
+        assert.deepEqual(await a.pm, { state: false, data: SUPERSEDED })
+    })
+
+    it('TO5b 登出清除時無法讀取localStorage且網址已無令牌: 登出照常清除與回報; 登入自行讀取時, 仍無法讀取者以該錯誤回報, 已可讀取者以當時之內容計', async function() {
+        for (let again of [false, true]) {
+            open({ [KEY]: 'tkOld' }, 'tkUrl')
+            let ll = wui('app', { params, timeWaitAnimation: WAIT })
+            let b = call(ll, 'logout')
+            let a = call(ll, 'login')
+            setUrlToken('')
+            let err = new Error('denied')
+            let gets = 0
+            env.setLsHook((act) => {
+                if (act === 'get') {
+                    gets += 1
+                    throw err
+                }
+            })
+            await env.flush()
+            reqOf('/logout').settle('ok')
+            assert.deepEqual(await b.pm, { state: true, data: { token: 'tkUrl' } })
+            assert.deepEqual(b.names, ['procLogout', 'afterLogout', 'logoutSuccess'])
+            assert.equal(gets, 1) //確實走到讀取失敗
+            assert.equal(env.ls.get(KEY), '')
+            if (again) {
+                env.setLsHook(null)
+            }
+            await env.advance(WAIT)
+            let r = await a.pm
+            assert.equal(r.state, false)
+            if (again) {
+                assert.deepEqual(r.data, { text: '登入時無效令牌', msg: 'invalid token' })
+            }
+            else {
+                assert.equal(r.data.text, '登入時發生例外')
+                assert.ok(r.data.msg === err)
+            }
+        }
+    })
+
     it('TO5 登入等待期間無法讀取localStorage: 登出照常清除與回報, 不reject', async function() {
         open({ [KEY]: 'tkOld' }, 'tkUrl')
         let ll = wui('app', { params, timeWaitAnimation: WAIT })
@@ -289,7 +393,7 @@ describe('unit-tokenOrder', function() {
         it(`TO7 隨機登入與登出(${name}, ${n}局): 每次事件後之localStorage、各次之結果與回呼皆同模型`, async function() {
             let rand = mulberry32(seed)
             let bads = []
-            let st = { calls: 0, superseded: 0, revoked: 0, success: 0, waitingLogout: 0 }
+            let st = { calls: 0, superseded: 0, revoked: 0, success: 0, waitingLogout: 0, kept: 0 }
             for (let i = 0; i < n; i++) {
                 let r = await playGame({ wui, rand, burst })
                 for (let k of Object.keys(st)) {
@@ -303,7 +407,7 @@ describe('unit-tokenOrder', function() {
                 assert.fail(`${bads.length}/${n}局不符, 第一局: ${JSON.stringify(bads[0], null, 1)}`)
             }
 
-            //各種情形皆確實發生, 含登出於登入等待期間完成而使其不生效者
+            //各種情形皆確實發生, 含登出於登入等待期間完成而使其不生效者, 與取令牌時以登出所留下者計者
             for (let k of Object.keys(st)) {
                 assert.ok(st[k] >= n / 20, `${k}=${st[k]}`)
             }

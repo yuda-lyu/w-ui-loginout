@@ -3,7 +3,7 @@ import { setupE2e, readEvents, waitEvent, evsOf } from './tools/e2eHelpers.mjs'
 
 
 //e2e-options: 由src之opt鍵與公開函式全列舉(反向覆蓋)補齊之案例
-//斷言對應規則帳本(sgud/rule/rulebook.md)測試清單之P2–P11
+//斷言對應規則帳本(sgud/rule/rulebook_testlist.md)測試清單之P2–P11
 describe('e2e-options', function() {
 
     let env = setupE2e({ name: 'e2e-options' })

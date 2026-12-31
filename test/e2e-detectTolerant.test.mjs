@@ -5,7 +5,7 @@ import { pollUntil } from './tools/e2eLib.mjs'
 
 //e2e-detectTolerant: 登入後之偵測於伺服器短暫中斷時之行為(timeErrorTolerant、procError、procRecover)
 //時間以頁面之假時鐘推進(不等待真實時間), 請求仍實際送往假伺服器; N10、N10b、N10c須由瀏覽器真的擋住頁面, 用真實時間
-//斷言對應規則帳本(sgud/rule/rulebook.md)之R19
+//斷言對應規則帳本(sgud/rule/rulebook_flow.md)之R19
 describe('e2e-detectTolerant', function() {
 
     let env = setupE2e({ name: 'e2e-detectTolerant' })
