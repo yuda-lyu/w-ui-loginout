@@ -77,7 +77,7 @@ let SUSPEND_MARGIN_VISIBLE = 5 * 1000
 let sessions = new Map()
 
 
-//getSession, 取專案之登入狀態{epoch,epochSaved,tokenSaved,logins,detects}: epoch為世代, 每次登入開始與登出開始皆遞增, 登入完成時世代已不同者即不得改動令牌; epochSaved與tokenSaved為最近一次寫入令牌之登入之世代與該令牌(令牌清除後為空字串); logins為尚未完成之登入{token,tokenLs,tokensOut}, 供登出完成時記下所登出之令牌; detects為各實例(以其conf為鍵)進行中之偵測, 供任一實例登出時全部停止
+//getSession, 取專案之登入狀態{epoch,epochSaved,tokenSaved,logins,detects}: epoch為世代, 每次登入開始與登出開始皆遞增, 登入完成時世代已不同者即不得改動令牌; epochSaved與tokenSaved為最近一次寫入令牌之登入之世代與該令牌(令牌清除後為空字串); logins為尚未完成之登入{token,tokenKept,tokensOut}, 供登出完成時記下所登出之令牌; detects為各實例(以其conf為鍵)進行中之偵測, 供任一實例登出時全部停止
 function getSession(site) {
     if (!sessions.has(site)) {
         sessions.set(site, { epoch: 0, epochSaved: 0, tokenSaved: '', logins: new Set(), detects: new Map() })
@@ -147,15 +147,24 @@ function notify(fun, ...args) {
  * login之連線錯誤為字串(例'Error: Request failed with status code 500')；logout、detect之連線錯誤為Error物件(非2xx時帶status與response)；
  * 流程中之非預期例外為原拋出值(text為'登入時發生例外'、'登出時發生例外'、'驗證令牌時發生例外')；其餘為字串代碼、伺服器回傳之msg或回應物件
  *
+ * login與logout皆resolve為{state,data}，afterLogin與afterLogout收到同一物件：state為true代表成功，data於login為{token,user}，於logout為{token}；state為false代表失敗，data為錯誤物件{text,msg}；
+ * loginSuccess、loginError、logoutSuccess、logoutError只收到其中之data
+ *
+ * logout之procLogout(res)判定登出之回應是否成功，須回傳真值(或resolve為真值之Promise)代表成功，回傳假值或沒有回傳(undefined)者視為登出失敗，錯誤物件為{text:'登出失敗',msg:該回應}；未給時任何2xx回應皆視為成功；登出失敗者亦清除令牌(例外見下)
+ *
+ * opt.params內由內建流程讀取之鍵只有checkToken(detect)與logOut(logout)，其餘之鍵(例如範例之logIn、goSSO、goPerm)由使用端以getUrl(取代佔位後之網址)或getValue(原值)取用
+ *
+ * 網址含localhost時視為開發模式：取不到令牌者改用opt.defToken；所用令牌為'error'者視為無效令牌，不送出驗證請求，供測試無效令牌之情形
+ *
  * login之驗證結果只認state為success且msg為有內容之物件(即使用者物件)；state為error者為登入時驗證失敗並以其msg為錯誤內容，其餘一律為登入時無法取得使用者資訊
  *
  * login與logout先後呼叫時以後呼叫者為準(只於同一頁面內判定，不含其他分頁):
- * login完成前又呼叫login、logout，或較早呼叫而尚未完成之logout於其間登出了同一令牌者，該次login不論成敗皆不生效，不寫入亦不清除令牌，結果為{text:'登入已被後續之登入或登出取代',msg:'login superseded'}，照常呼叫afterLogin與loginError；登入尚在等待連線動畫(timeWaitAnimation)時該logout已完成者亦同，此時localStorage內之令牌雖已由該logout清除，login仍以清除前者計；
+ * login完成前又呼叫login、logout，或較早呼叫而尚未完成之logout於其間登出了同一令牌者，該次login不論成敗皆不生效，不寫入亦不清除令牌，結果之state為false，data為{text:'登入已被後續之登入或登出取代',msg:'login superseded'}，照常呼叫afterLogin與loginError；登入尚在等待連線動畫(timeWaitAnimation)時該logout已完成者亦同，等待結束時網址與localStorage皆無令牌者，以該logout清除前login會取得之令牌計；
  * logout完成時清除令牌，惟登出期間已另以其他令牌登入成功者不清除；前一次logout之請求尚未完成而再次呼叫者，同一網址不重複送出請求，各次之回呼照常呼叫；
  * 無法寫入localStorage時login視為失敗，無法清除時logout視為失敗；
  * 任一實例之logout皆停止同一專案(site)全部實例進行中之偵測，不論登出成敗，其detect不再呼叫任何回呼，之後可重新呼叫detect
  *
- * 各實例以自己建構時之設定為準；同一頁面使用多個專案(site)時須各給不同之keyGlobal，已為其他專案所用者拋錯'invalid opt.keyGlobal: must be a key not used by another site'
+ * 各實例以自己建構時之設定為準，getValue('site')固定為建構時之專案名稱；同一頁面使用多個專案(site)時須各給不同之keyGlobal，已為其他專案所用者拋錯'invalid opt.keyGlobal: must be a key not used by another site'
  *
  * 回呼拋錯之處置:
  * 流程內回呼(login之afterGetUser、logout之procLogout、detect之procCheckToken)拋錯視為該流程失敗，錯誤包成{text,msg}後走錯誤通道；
@@ -215,9 +224,10 @@ function notify(fun, ...args) {
  * console.log('login...')
  * let ll = wui('wperm', {
  *     params: {
+ *         // logOut: '{base}sso/api/logoutByToken?token={token}', //logout讀取
+ *         // checkToken: '{base}sso/api/checkToken?token={token}', //detect讀取
+ *         //以下三鍵不被內建流程讀取, 由使用端取用, 例如ll.getUrl('goSSO')取得取代佔位後之網址, ll.getValue('goSSO')取得原字串
  *         // logIn: '{base}sso/?sid=i12-i34-i56-i78', //提供sso指定需返回之專案sid
- *         // logOut: '{base}sso/api/logoutByToken?token={token}',
- *         // checkToken: '{base}sso/api/checkToken?token={token}',
  *         // goSSO: '{base}sso/?token={token}',
  *         // goPerm: '{baseNoPort}perm/?token={token}',
  *     },
@@ -320,7 +330,7 @@ function WUiLoginout(site, opt = {}) {
         baseNoPort: urlBaseNoPort,
     }
 
-    //save, 儲存至window供全域使用, 與conf為同一物件, 就地改寫者照常採用
+    //save, 儲存至window供全域使用, 與conf為同一物件, 就地改寫者照常採用(site除外, 見getValue)
     window[keyGlobal] = conf
 
     //session
@@ -349,22 +359,22 @@ function WUiLoginout(site, opt = {}) {
     }
 
 
-    //keepTokenLs, 登出清除localStorage內之令牌前, 替尚未取得令牌之登入留下該令牌, 使其結果與清除前已取得者相同
-    let keepTokenLs = () => {
+    //keepToken, 登出清除令牌前, 替尚未取得令牌之登入留下其此時會取得之令牌(依序為網址、localStorage), 使其結果與清除前已取得者相同; 網址上之令牌可能於登入取得前被應用移除, 故一併留下
+    let keepToken = () => {
         let logins = Array.from(session.logins).filter((v) => v.token === '')
         if (logins.length === 0) {
             return
         }
         let token = ''
         try {
-            token = localStorage.getItem(keyToken(site)) //[localStorage:token]
+            token = getToken()
         }
         catch (err) {
-            return //無法讀取者該登入自行讀取時亦得同一錯誤
+            return //無法讀取localStorage者不留, 登出照常進行; 該登入其後自行讀取, 仍無法讀取者以該錯誤回報, 已可讀取者以當時之內容計
         }
-        if (isestr(token)) { //已由前一次登出清除者, 保留該次所留下者
+        if (isestr(token)) { //皆無者(已由前一次登出清除)保留該次所留下者
             logins.forEach((v) => {
-                v.tokenLs = token
+                v.tokenKept = token
             })
         }
     }
@@ -419,9 +429,9 @@ function WUiLoginout(site, opt = {}) {
     }
 
 
-    //getValue, 鍵以字面比對, 含「.」「[」者不視為路徑
+    //getValue, 鍵以字面比對, 含「.」「[」者不視為路徑; 專案名稱固定為建構時者, 不隨全域參數物件之就地改寫而變
     let getValue = (key) => {
-        let value = get(conf, [key], '')
+        let value = key === 'site' ? site : get(conf, [key], '')
         return value
     }
 
@@ -513,8 +523,8 @@ function WUiLoginout(site, opt = {}) {
         //epoch, 本次登入之世代
         let epoch = nextEpoch(session)
 
-        //doing, 本次登入: token為所用之令牌(等待連線動畫後才取得並填入), tokenLs為取得前由登出自localStorage清除之令牌, tokensOut為期間各登出所登出之令牌
-        let doing = { token: '', tokenLs: '', tokensOut: new Set() }
+        //doing, 本次登入: token為所用之令牌(等待連線動畫後才取得並填入), tokenKept為取得前由登出留下之令牌(見keepToken), tokensOut為期間各登出所登出之令牌
+        let doing = { token: '', tokenKept: '', tokensOut: new Set() }
         session.logins.add(doing)
 
         //isSuperseded, 本次登入開始後是否另有登入或登出, 或較早開始之登出已登出本次所用之令牌(不論其完成於本次取得令牌之前或之後), 有者本次不論成敗皆不得改動令牌
@@ -543,37 +553,28 @@ function WUiLoginout(site, opt = {}) {
                 // console.log('localStorage.getItem', token)
             }
             if (!isestr(token)) {
-                token = doing.tokenLs //等待期間已由較早開始之登出清除者, 視同清除前已取得
+                token = doing.tokenKept //等待期間已由較早開始之登出清除者, 視同清除前已取得
             }
 
-            //check
-            if (isDev()) {
-                if (!isestr(token)) {
-                    // console.log('use defToken', defToken)
-                    token = defToken
-                }
-                //不能用else if, 供測試無效令牌情況
-                if (token === 'error') {
-                    errTemp = {
-                        text: '登入時無效令牌',
-                        msg: 'invalid token',
-                    }
-                    return Promise.reject(errTemp)
-                }
-            }
-            else {
-                if (!isestr(token)) {
-                    errTemp = {
-                        text: '登入時無效令牌',
-                        msg: 'invalid token',
-                    }
-                    return Promise.reject(errTemp)
-                }
+            //dev, 開發模式取不到令牌者改用defToken
+            let dev = isDev()
+            if (dev &amp;&amp; !isestr(token)) {
+                // console.log('use defToken', defToken)
+                token = defToken
             }
             // console.log('token', token)
 
-            //save
+            //save, 於檢查前記下, 較早開始之登出已登出同一令牌者始得比對
             doing.token = token
+
+            //check, 開發模式之'error'視為無效令牌, 供測試無效令牌情況
+            if (!isestr(token) || (dev &amp;&amp; token === 'error')) {
+                errTemp = {
+                    text: '登入時無效令牌',
+                    msg: 'invalid token',
+                }
+                return Promise.reject(errTemp)
+            }
 
             //callApi, token為外部輸入故編碼後才併入網址
             let callApi = null
@@ -1191,7 +1192,7 @@ function WUiLoginout(site, opt = {}) {
 
         //clear userToken, 登出期間已另以其他令牌登入成功者不清除
         if (session.epochSaved &lt; epoch || session.tokenSaved === token) {
-            keepTokenLs()
+            keepToken()
             let err = setToken('')
             if (state &amp;&amp; err !== null) { //無法清除者視為登出失敗, 原已失敗者保留原錯誤
                 state = false
@@ -1268,7 +1269,7 @@ export default WUiLoginout
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 29 2026 16:04:06 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 31 2026 13:44:25 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
