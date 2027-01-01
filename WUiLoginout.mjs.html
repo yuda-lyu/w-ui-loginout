@@ -52,7 +52,6 @@ import isestr from 'wsemi/src/isestr.mjs'
 import iseobj from 'wsemi/src/iseobj.mjs'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
-import ispm from 'wsemi/src/ispm.mjs'
 import delay from 'wsemi/src/delay.mjs'
 import replace from 'wsemi/src/replace.mjs'
 import getTimeHp from 'wsemi/src/getTimeHp.mjs'
@@ -130,6 +129,12 @@ function isPageVisible() {
 }
 
 
+//isWait, 回呼之回傳值是否須等待: 有then方法之物件或函數皆是(原生Promise、其他Promise函式庫、查詢建構器等), 同await之判定; 其餘直接為結果而不經await, 使同步回傳者其後之步驟不延後
+function isWait(r) {
+    return isfun(get(r, 'then')) //讀取then即拋錯者於此拋出而視同該回呼拋錯; 若改以isThenable判定則得false, 該物件為真值而使驗證通過
+}
+
+
 //notify, 呼叫結束通知類之回呼(非函數者略過), 不等待其完成; 其拋錯不吞(成為未處理之rejection), 亦不影響呼叫端後續之流程
 function notify(fun, ...args) {
     if (isfun(fun)) {
@@ -150,7 +155,9 @@ function notify(fun, ...args) {
  * login與logout皆resolve為{state,data}，afterLogin與afterLogout收到同一物件：state為true代表成功，data於login為{token,user}，於logout為{token}；state為false代表失敗，data為錯誤物件{text,msg}；
  * loginSuccess、loginError、logoutSuccess、logoutError只收到其中之data
  *
- * logout之procLogout(res)判定登出之回應是否成功，須回傳真值(或resolve為真值之Promise)代表成功，回傳假值或沒有回傳(undefined)者視為登出失敗，錯誤物件為{text:'登出失敗',msg:該回應}；未給時任何2xx回應皆視為成功；登出失敗者亦清除令牌(例外見下)
+ * 上列回呼與afterGetUser、logout之procLogout、detect之procCheckToken可同步回傳，亦可回傳Promise或其他有then方法之物件，後者皆等待其完成才繼續，被拒絕者視同該回呼拋錯；detect之procLogout、procError、procRecover只作通知，不等待
+ *
+ * logout之procLogout(res)判定登出之回應是否成功，須回傳真值(或最終結果為真值之Promise)代表成功，回傳假值或沒有回傳(undefined)者視為登出失敗，錯誤物件為{text:'登出失敗',msg:該回應}；未給時任何2xx回應皆視為成功；登出失敗者亦清除令牌(例外見下)
  *
  * opt.params內由內建流程讀取之鍵只有checkToken(detect)與logOut(logout)，其餘之鍵(例如範例之logIn、goSSO、goPerm)由使用端以getUrl(取代佔位後之網址)或getValue(原值)取用
  *
@@ -176,7 +183,7 @@ function notify(fun, ...args) {
  *
  * detect之選項(皆為選填):
  * timePeriod為輪詢週期毫秒整數(1至2147483647，預設2000)；
- * procCheckToken(res)判定檢查令牌之回應是否有效，回傳真值(或resolve為真值之Promise)代表有效，未給時任何2xx回應皆視為有效；
+ * procCheckToken(res)判定檢查令牌之回應是否有效，回傳真值(或最終結果為真值之Promise)代表有效，未給時任何2xx回應皆視為有效；
  * procLogout(err)於偵測因失敗而停止時呼叫一次，err為{text,msg}；
  * timeErrorTolerant為暫時無法檢查令牌時之容許毫秒整數(0至9007199254740991，預設0代表不容許，重試後仍失敗即停止並呼叫procLogout)，見下；
  * procError(err)於容許期間每次中斷呼叫一次，err為{text,msg}，時機為該次檢查(含重試)失敗時，請求一直沒有回應者則於已用時間達容許時間之一半時；procRecover()於其後第一次檢查成功時呼叫一次；未給timeErrorTolerant或為0時兩者皆不呼叫
@@ -629,7 +636,7 @@ function WUiLoginout(site, opt = {}) {
             //afterGetUser
             if (isfun(afterGetUser)) {
                 let r = afterGetUser(user)
-                if (ispm(r)) {
+                if (isWait(r)) {
                     r = await r
                 }
             }
@@ -683,7 +690,7 @@ function WUiLoginout(site, opt = {}) {
         //afterLogin
         if (isfun(afterLogin)) {
             let r = afterLogin(accdata)
-            if (ispm(r)) {
+            if (isWait(r)) {
                 r = await r
             }
         }
@@ -692,7 +699,7 @@ function WUiLoginout(site, opt = {}) {
         if (state) {
             if (isfun(loginSuccess)) {
                 let r = loginSuccess(data)
-                if (ispm(r)) {
+                if (isWait(r)) {
                     r = await r
                 }
             }
@@ -700,7 +707,7 @@ function WUiLoginout(site, opt = {}) {
         else {
             if (isfun(loginError)) {
                 let r = loginError(data)
-                if (ispm(r)) {
+                if (isWait(r)) {
                     r = await r
                 }
             }
@@ -966,7 +973,7 @@ function WUiLoginout(site, opt = {}) {
             //procCheckToken
             if (isfun(procCheckToken)) {
                 let r = procCheckToken(res)
-                if (ispm(r)) {
+                if (isWait(r)) {
                     r = await r
                 }
                 if (poller.stopped) {
@@ -1147,7 +1154,7 @@ function WUiLoginout(site, opt = {}) {
             //procLogout
             if (isfun(procLogout)) {
                 let r = procLogout(res)
-                if (ispm(r)) {
+                if (isWait(r)) {
                     r = await r
                 }
                 if (!r) {
@@ -1209,7 +1216,7 @@ function WUiLoginout(site, opt = {}) {
         //afterLogout
         if (isfun(afterLogout)) {
             let r = afterLogout(accdata)
-            if (ispm(r)) {
+            if (isWait(r)) {
                 r = await r
             }
         }
@@ -1218,7 +1225,7 @@ function WUiLoginout(site, opt = {}) {
         if (state) {
             if (isfun(logoutSuccess)) {
                 let r = logoutSuccess(data)
-                if (ispm(r)) {
+                if (isWait(r)) {
                     r = await r
                 }
             }
@@ -1226,7 +1233,7 @@ function WUiLoginout(site, opt = {}) {
         else {
             if (isfun(logoutError)) {
                 let r = logoutError(data)
-                if (ispm(r)) {
+                if (isWait(r)) {
                     r = await r
                 }
             }
@@ -1269,7 +1276,7 @@ export default WUiLoginout
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 31 2026 14:00:41 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Fri Jan 01 2027 20:42:44 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
