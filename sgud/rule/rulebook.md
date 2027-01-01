@@ -11,9 +11,9 @@
 | 檔 | 內容 | 條號或節 |
 |---|---|---|
 | `rulebook.md`(本檔) | 軸;單一擁有者;R1 src 之裸引用皆已宣告且可解析;R2 建置零未解析警告;R3 UMD 自足;R4 每種承諾之使用方式皆可載入;R9 文件與實作一致;R13 src 不得殘留除錯輸出;R14 建置腳本;R15 另案(記錄) | 〈軸〉、〈單一擁有者〉、R1～R4、R9、R13～R15 |
-| `rulebook_flow.md` | R5 發 GET 請求只有一個出口;R6 localStorage 鍵格式為公開契約;R7 請求前檢查網址設定;R8、R10 對外錯誤一律 `{text, msg}`;R11 回呼拋錯之處置;R12 detect 之生命週期;R19 detect 之容許中斷;R20 選項一律經 getOptReader 讀取;R21 網址佔位與令牌編碼;R22 登入與登出先後呼叫時以後呼叫者為準;R23 多實例;R24 localStorage 存取失敗;R25 登入驗證結果只認 success | R5～R8、R10～R12、R19～R25 |
+| `rulebook_flow.md` | R5 發 GET 請求只有一個出口;R6 localStorage 鍵格式為公開契約;R7 請求前檢查網址設定;R8、R10 對外錯誤一律 `{text, msg}`;R11 回呼拋錯之處置;R12 detect 之生命週期;R19 detect 之容許中斷;R20 選項一律經 getOptReader 讀取;R21 網址佔位與令牌編碼;R22 登入與登出先後呼叫時以後呼叫者為準;R23 多實例;R24 localStorage 存取失敗;R25 登入驗證結果只認 success;R26 等待回呼之回傳值者以有無 `then` 方法判定 | R5～R8、R10～R12、R19～R26 |
 | `rulebook_test.md` | R16 測試埠一律由作業系統配發;R17 Chromium 系瀏覽器之啟動一律經 w-playwright;R18 首次取得 Playwright 受管瀏覽器;e2e 落地映射(服務與 port、契約映射、已知缺口) | R16～R18、〈e2e 落地映射〉 |
-| `rulebook_testlist.md` | 全部測試檔之案例編號、情境、斷言要點與對應規則(由 R1～R14、R16～R25 衍生) | 〈測試清單〉 |
+| `rulebook_testlist.md` | 全部測試檔之案例編號、情境、斷言要點與對應規則(由 R1～R14、R16～R26 衍生) | 〈測試清單〉 |
 
 ## 軸
 

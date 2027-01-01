@@ -4,6 +4,10 @@
 
 ## 最近一次驗證
 
+- 2027-01-01 ui2141(使用端回呼回傳只有 `then` 方法之物件時亦等待其結果,9 處,R26;`procCheckToken` 以其最終結果判定令牌是否有效;讀取 `then` 即拋錯者視同該回呼拋錯;晚於 1.0.115):
+  - 全套 `npm test` 288 passing／0 failing／0 pending(改前 250,新增 `unit-callbackWait` 38 案);`eslint`(`src`、`test`)0 問題.
+  - 改前版:`unit-callbackWait` 28 failing,其餘 10 案為既有行為(同步回傳值之先後)之涵蓋.
+  - 機械變異(改動列)25 項全被判殺.
 - 2026-12-31 `{base}` 改為目前頁面所在資料夾之網址(R21;以 `/index.html` 開頁者原把檔名併入 API 網址而登入不成;晚於 1.0.114):全套 `npm test` 250 passing／0 failing／0 pending(改前 248);`eslint`(`src`、`test`)0 問題;新增之 O5b、L1b 對改前之 `src` 皆紅.JSDoc 與 README 範例之 `logIn` 不再帶 `sid`(單一登入系統不讀取此參數,登入後轉往後台為該使用者設定之網址).
 - 2026-12-31 fi1952(登出所留快照依網址、localStorage 之次序,開發模式之 `error` 於檢查前記下,`getValue('site')` 固定為建構時之專案名稱,R22、R23;README 與 JSDoc 補 `params` 之鍵、登入與登出之結果、`procLogout` 須回傳真值,R9;晚於 1.0.113):
   - 全套 `npm test` 248 passing／0 failing／0 pending(改前 238);`eslint`(`src`、`test`)0 問題.
@@ -31,6 +35,7 @@
 | 多實例各以建構時之設定為準;同一 `keyGlobal` 而專案不同者於建構時拒絕;鍵名以字面使用 | 已做 | R23 | `test/unit-token.test.mjs`(MI1–MI5)、`test/unit-options.test.mjs`(O10、O10b) |
 | localStorage 無法存取時以 `{text, msg}` 經結果回呼回報 | 已做 | R24 | `test/unit-token.test.mjs`(TK6–TK7b) |
 | 登入驗證結果只認 `success` | 已做 | R25 | `test/unit-token.test.mjs`(TK9)、`test/e2e-login.test.mjs` |
+| 回呼回傳有 `then` 方法之物件者皆等待其結果(9 處);同步回傳者不延後 | 已做 | R26 | `test/unit-callbackWait.test.mjs`(CW1–CW6) |
 | detect 生命週期(停止函數、取代、任一實例 logout 時停止同一專案全部實例者) | 已做 | R12 | `test/e2e-detect.test.mjs`、`test/e2e-logout.test.mjs`(B4-O、B4-O2)、`test/unit-token.test.mjs`(MI6、MI7) |
 | detect 容許短暫中斷(`timeErrorTolerant`、`procError`、`procRecover`):只容許無從得知令牌是否有效者,以累計之經過時間計,只計頁面實際在執行之時間(停頓只計一個週期),一直沒有回應者於已用時間過半時先呼叫 `procError` | 已做 | R19 | `test/unit-detectTolerant.test.mjs`、`test/e2e-detectTolerant.test.mjs` |
 | 公開函式與 opt 鍵(getUrl、keyGlobal、timeWaitAnimation、defToken、apiName、retry 等);選項一律經 `getOptReader` 讀取,無效取預設;決定令牌送往何處之 `urlForVerify`、`apiName`、`apiNameForVerify` 給了而無效即於建構時拋錯 | 已做 | R20 | `test/e2e-options.test.mjs`、`test/unit-options.test.mjs` |

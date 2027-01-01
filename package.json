@@ -1,14 +1,14 @@
 {
   "name": "w-ui-loginout",
-  "version": "1.0.115",
+  "version": "1.0.116",
   "description": "瀏覽器端以權杖驗證登入、偵測權杖失效與登出之工具",
   "main": "dist/w-ui-loginout.umd.js",
   "dependencies": {
-    "wsemi": "^1.9.132"
+    "wsemi": "^1.9.136"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.49",
-    "w-package-tools-e2e": "^1.0.107",
+    "w-package-tools": "^1.1.50",
+    "w-package-tools-e2e": "^1.0.109",
     "w-playwright": "^1.0.22"
   },
   "scripts": {

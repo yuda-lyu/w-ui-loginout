@@ -2,7 +2,7 @@
 
 本檔為 `rulebook.md` 之分冊(2026-12-30 起,只搬移),總說明與索引見該檔.內文之「本檔」「上節」「下表」等為拆分前之說法,所引之條號與節依索引找到所在之檔.
 
-## 測試清單(由 R1–R14、R16–R25 衍生)
+## 測試清單(由 R1–R14、R16–R26 衍生)
 
 主機:正式模式 `127.0.0.1`,開發模式 `localhost`(標 dev 者).
 
@@ -61,6 +61,12 @@
 | unit-tokenOrder | TO2–TO6 | 沒有令牌之登出;兩個較早之登出;令牌讀取之先後;讀取拋錯;不多讀 localStorage | 見各案名 | R22 規則 4、R24 |
 | unit-tokenOrder | TO7 | 隨機登入與登出 3,000 局 | 逐事件與模型相同;全部起跑後才完成者,最後之 localStorage 只取決於最後一次呼叫 | R22 |
 | unit-token | MI1–MI5 | 多實例 | 同鍵不同專案拋錯;各用自己之網址、令牌與 localStorage 鍵 | R23 |
+| unit-callbackWait | CW1 | 9 處回呼 × 回傳同步值、原生 Promise、只有 `then` 之物件、有 `then` 與其他方法之物件、有 `then` 之函數、自設標籤之 Promise 子類 | 須等待者以最終結果為結果(procCheckToken、procLogout 含最終為假值者),恰啟動一次 | R26① |
+| unit-callbackWait | CW2 | 同上須等待者,完成時點由測試控制 | 完成前不進行其後之步驟 | R26① |
+| unit-callbackWait | CW3 | 同步拋錯、各種須等待者之拒絕、讀取 `then` 即拋錯 | 流程內回呼走錯誤通道,結束通知使流程以原值 reject | R26③、R11 |
+| unit-callbackWait | CW4 | 同步回傳者之時序 | 其後之步驟比回傳已完成之原生 Promise 者早一個微任務 | R26② |
+| unit-callbackWait | CW5 | procCheckToken 回傳沒有 `then` 方法之物件或函數 | 為真值,偵測繼續 | R26② |
+| unit-callbackWait | CW6 | procCheckToken 回傳只有 `then` 之物件而久未完成 | 期間不重疊檢查;期間停止者其後之結果不呼叫任何回呼 | R26①、R12 |
 | e2e-detectTolerant | N1–N9 | 真瀏覽器之中斷與恢復、到時、懸置、他分頁登出、401、未給選項、睡眠、停止、登出 | 回呼之先後與次數、請求數、localStorage | R19 |
 | e2e-detectTolerant | N10–N10c | 真瀏覽器之對話框擋住頁面長於容許時間(真實時間,縮小週期與容許時間) | N10 停頓短於判定停頓之界線:延後一次判定,不登出,關閉後繼續檢查;N10b 停頓長於界線:無任何通知;N10c 分頁隱藏而該輪剛失敗時停頓:恢復後第一輪仍失敗不登出,下一輪成功即恢復 | R19 規則 5 |
 | api-httpGet | H1–H10 | httpGet 語意 | 見 R5 ①–⑧ 逐點 | R5 |

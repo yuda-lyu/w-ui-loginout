@@ -194,7 +194,9 @@ document.querySelector('#btnLogout').addEventListener('click', () => {
 
 `loginSuccess`、`loginError`、`logoutSuccess`、`logoutError` 只收到其中之 `data`。
 
-`logout` 之 `procLogout(res)` 用於判定登出之回應是否成功,須回傳真值(或 resolve 為真值之 Promise)代表成功;回傳假值或未回傳(`undefined`)者視為登出失敗,錯誤為 `{ text: '登出失敗', msg: res }`。只要查看回應而不判定者,改用 `afterLogout`,或於 `procLogout` 結尾回傳 `true`。未給 `procLogout` 時,任何 2xx 皆視為成功。
+上列回呼與 `afterGetUser`、`logout` 之 `procLogout`、`detect` 之 `procCheckToken` 可同步回傳,亦可回傳 Promise 或其他有 `then` 方法之物件;後者皆等待其完成才繼續,被拒絕者視同該回呼拋錯。`detect` 之 `procLogout`、`procError`、`procRecover` 只作通知,不等待。
+
+`logout` 之 `procLogout(res)` 用於判定登出之回應是否成功,須回傳真值(或最終結果為真值之 Promise)代表成功;回傳假值或未回傳(`undefined`)者視為登出失敗,錯誤為 `{ text: '登出失敗', msg: res }`。只要查看回應而不判定者,改用 `afterLogout`,或於 `procLogout` 結尾回傳 `true`。未給 `procLogout` 時,任何 2xx 皆視為成功。
 
 ### 先後呼叫與多個專案
 
@@ -235,7 +237,7 @@ ll.detect({
 | --- | --- | --- |
 | `timePeriod` | 2000 | 輪詢週期,毫秒整數,1 至 2147483647 |
 | `timeErrorTolerant` | 0 | 容許時間,毫秒整數,0 至 9007199254740991;0 代表不容許 |
-| `procCheckToken(res)` | 無 | 判定回應是否有效,回傳真值或 resolve 為真值之 Promise 代表有效;未給時任何 2xx 皆視為有效 |
+| `procCheckToken(res)` | 無 | 判定回應是否有效,回傳真值或最終結果為真值之 Promise 代表有效;未給時任何 2xx 皆視為有效 |
 | `procLogout(err)` | 無 | 偵測因失敗而停止時呼叫一次 |
 | `procError(err)` | 無 | 容許期間,每次中斷呼叫一次:該次檢查(含重試)失敗時即呼叫,請求一直沒有回應者則於已用時間達容許時間之一半時呼叫;未設定容許時間時不呼叫 |
 | `procRecover()` | 無 | 中斷後第一次檢查成功時呼叫一次;未設定容許時間時不呼叫 |
@@ -250,6 +252,10 @@ ll.detect({
 - **建議值**:30000 至 60000(30 至 60 秒),可涵蓋一般之伺服器重新啟動與網路切換。容許時間須大於檢查請求正常之回應時間之兩倍,否則回應較慢之請求會被當成中斷;設得愈長,伺服器真正停止服務時使用者愈晚得知。
 
 ## Breaking changes
+
+晚於 1.0.115 之版本:
+
+- **回呼回傳有 `then` 方法之物件者,皆等待其結果**:適用 `login` 之 `afterGetUser`、`afterLogin`、`loginSuccess`、`loginError`,`logout` 之 `procLogout`、`afterLogout`、`logoutSuccess`、`logoutError`,以及 `detect` 之 `procCheckToken`。不限原生 Promise,其他 Promise 函式庫與查詢建構器等皆同;`procCheckToken`、`procLogout` 以其最終結果判定,被拒絕者視同該回呼拋錯。回傳此類物件而不需等待者,須改為不回傳或回傳 `true`。同步回傳者與回傳原生 Promise 者不必修改。
 
 晚於 1.0.114 之版本:
 

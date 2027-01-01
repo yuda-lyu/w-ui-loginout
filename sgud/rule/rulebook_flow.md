@@ -125,3 +125,10 @@
 - **規則**:驗證端點之回應 `state` 為 `success` 且 `msg` 為有內容之物件者才算登入成功;`state` 為 `error` 者為「登入時驗證失敗」並帶其 `msg`;其餘(其他狀態、沒有 `state`、非物件)一律為「登入時無法取得使用者資訊」.
 - **依據**:已知使用端之伺服器以同一轉換函數回傳,`state` 只有 `success`(`msg` 為使用者物件)、`error`、`cancelled` 三種,只認 `success` 不會誤拒.
 - **測試**:`test/unit-token.test.mjs` TK9;e2e-login L1、L4、L7、L8.
+
+## R26 等待使用端回呼之回傳值者,以有無 `then` 方法判定(2027-01-01)
+
+- **規則**:①流程內等待回呼之回傳值者,一律經 `isWait(r)` 判定:有 `then` 方法之物件或函數皆等待(原生 Promise、其他 Promise 函式庫、查詢建構器、自設標籤之 Promise 子類),與 `await` 之判定相同;不以 `ispm` 判定(只認原生 Promise 之標籤,其餘物件會以物件本身為真值而參與判定).②其餘回傳值直接為結果,不經 `await`,同步回傳者其後之步驟不延後.③讀取 `then` 即拋錯者視同該回呼拋錯(R11),不以物件本身為真值;故以 `isfun(get(r, 'then'))` 判定(讀取即拋出),不以 `isThenable`(對該類物件回 `false`).④只作通知而不等待者(`notify()`,R11②)以 async 包裝,同步拋錯與拒絕皆成為未處理之拒絕,不屬本條.
+- **盤點指令**:Grep `isWait\(` 於 `src/WUiLoginout.mjs` 應為定義 1 處與使用 9 處;Grep `ispm\(` 於 `src/` 應為 0.
+- **站點全集(9 項,已套)**:login 之 afterGetUser、afterLogin、loginSuccess、loginError;logout 之 procLogout、afterLogout、logoutSuccess、logoutError;detect 之 procCheckToken.**刻意不套**:`notify()`(只通知)、`pmConvertResolve(checkTokenCore)`(包裝之對象為本套件自己之 async 函數).
+- **測試**:`test/unit-callbackWait.test.mjs` CW1～CW6.
